@@ -3,24 +3,23 @@ package db_test
 import (
 	"context"
 	"math"
-	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pgvector/pgvector-go"
 
 	"github.com/obra/edition/internal/db"
 )
 
-const defaultTestDSN = "postgres://edition:edition@127.0.0.1:55433/edition_test?sslmode=disable"
-
-func testDSN() string {
-	if dsn := os.Getenv("EDITION_TEST_DATABASE_URL"); dsn != "" {
-		return dsn
+// testDSN returns a connection string for the configured test backend. On
+// SQLite it names a fresh file in the test's temporary directory.
+func testDSN(t *testing.T) string {
+	if db.TestDialect() == db.SQLite {
+		return "sqlite:" + filepath.Join(t.TempDir(), "open_test.db")
 	}
-	return defaultTestDSN
+	return db.TestDatabaseURL()
 }
 
 func testContext(t *testing.T) (context.Context, context.CancelFunc) {
@@ -28,7 +27,7 @@ func testContext(t *testing.T) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 2*time.Minute)
 }
 
-func queryRow(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sql string, args ...any) int64 {
+func queryRow(t *testing.T, ctx context.Context, pool db.DB, sql string, args ...any) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(ctx, sql, args...).Scan(&id); err != nil {
@@ -37,7 +36,7 @@ func queryRow(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sql string,
 	return id
 }
 
-func currentSchema(t *testing.T, ctx context.Context, pool *pgxpool.Pool) string {
+func currentSchema(t *testing.T, ctx context.Context, pool db.DB) string {
 	t.Helper()
 	var schema string
 	if err := pool.QueryRow(ctx, "SELECT current_schema()").Scan(&schema); err != nil {
@@ -50,7 +49,7 @@ func TestOpenConnects(t *testing.T) {
 	ctx, cancel := testContext(t)
 	defer cancel()
 
-	pool, err := db.Open(ctx, testDSN())
+	pool, err := db.Open(ctx, testDSN(t))
 	if err != nil {
 		t.Fatalf("db.Open: %v", err)
 	}
@@ -73,6 +72,7 @@ func TestOpenRejectsInvalidDSN(t *testing.T) {
 }
 
 func TestNewTestPoolUsesIsolatedSchemas(t *testing.T) {
+	db.SkipUnlessPostgres(t)
 	ctx, cancel := testContext(t)
 	defer cancel()
 
@@ -106,6 +106,7 @@ func TestNewTestPoolUsesIsolatedSchemas(t *testing.T) {
 }
 
 func TestMigrateSchemaAndVariableDimVectors(t *testing.T) {
+	db.SkipUnlessPostgres(t)
 	ctx, cancel := testContext(t)
 	defer cancel()
 
@@ -196,7 +197,7 @@ func TestMigrateSchemaAndVariableDimVectors(t *testing.T) {
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO article_embeddings (article_id, model, dims, embedding)
 		VALUES ($1, 'emb-qwen3', 1024, $2), ($1, 'emb-nomic-moe', 768, $3)`,
-		articleID, pgvector.NewVector(embedding1024), pgvector.NewVector(embedding768)); err != nil {
+		articleID, db.NewVector(embedding1024), db.NewVector(embedding768)); err != nil {
 		t.Fatalf("insert 1024d and 768d embeddings for one article: %v", err)
 	}
 
@@ -208,7 +209,7 @@ func TestMigrateSchemaAndVariableDimVectors(t *testing.T) {
 		SELECT 1 - (embedding::vector(1024) <=> $1::vector(1024))
 		FROM article_embeddings
 		WHERE article_id = $2 AND model = 'emb-qwen3'`,
-		pgvector.NewVector(query1024), articleID).Scan(&similarity1024); err != nil {
+		db.NewVector(query1024), articleID).Scan(&similarity1024); err != nil {
 		t.Fatalf("cosine similarity over embedding::vector(1024): %v", err)
 	}
 	if math.Abs(similarity1024-0.6) > 1e-4 {
@@ -221,7 +222,7 @@ func TestMigrateSchemaAndVariableDimVectors(t *testing.T) {
 		FROM article_embeddings
 		WHERE dims = 1024
 		ORDER BY embedding::vector(1024) <=> $1::vector(1024)
-		LIMIT 1`, pgvector.NewVector(query1024)).Scan(&nearestModel); err != nil {
+		LIMIT 1`, db.NewVector(query1024)).Scan(&nearestModel); err != nil {
 		t.Fatalf("nearest-neighbour query over dims = 1024: %v", err)
 	}
 	if nearestModel != "emb-qwen3" {
@@ -235,7 +236,7 @@ func TestMigrateSchemaAndVariableDimVectors(t *testing.T) {
 		SELECT embedding::vector(768) <=> $1::vector(768)
 		FROM article_embeddings
 		WHERE article_id = $2 AND model = 'emb-nomic-moe'`,
-		pgvector.NewVector(query768), articleID).Scan(&distance768); err != nil {
+		db.NewVector(query768), articleID).Scan(&distance768); err != nil {
 		t.Fatalf("cosine distance over embedding::vector(768): %v", err)
 	}
 	if math.Abs(distance768-2) > 1e-4 {
@@ -364,7 +365,7 @@ func TestMigrateSchemaAndVariableDimVectors(t *testing.T) {
 	clusterID := queryRow(t, ctx, pool, `
 		INSERT INTO story_clusters (headline, embedding_model, centroid_dims, centroid, first_published_at, last_published_at)
 		VALUES ('Cluster headline', 'emb-nomic-code', 3584, $1, now(), now())
-		RETURNING id`, pgvector.NewVector(centroid))
+		RETURNING id`, db.NewVector(centroid))
 
 	orthogonal := make([]float32, 3584)
 	orthogonal[1] = 1

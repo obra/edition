@@ -149,7 +149,7 @@ func TestTopicServiceCustomCRUDAndBackfillEnqueue(t *testing.T) {
 	}
 	var pendingBackfills int
 	if err := pool.QueryRow(ctx,
-		`SELECT count(*) FROM jobs WHERE kind = $1 AND status = 'pending' AND (payload->>'topic_id')::bigint = $2`,
+		`SELECT count(*) FROM jobs WHERE kind = $1 AND status = 'pending' AND `+pool.Dialect().Cast("(payload->>'topic_id')", "bigint")+` = $2`,
 		jobs.KindTopicBackfill, coalesced.ID).Scan(&pendingBackfills); err != nil {
 		t.Fatalf("count pending backfills: %v", err)
 	}

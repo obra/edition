@@ -7,18 +7,17 @@ import (
 	"io"
 	"strings"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/model"
 )
 
 // OPMLService imports and exports feed subscriptions in OPML 2.0 format.
 type OPMLService struct {
-	pool *pgxpool.Pool
+	pool db.DB
 }
 
 // NewOPMLService returns an OPMLService backed by pool.
-func NewOPMLService(pool *pgxpool.Pool) *OPMLService {
+func NewOPMLService(pool db.DB) *OPMLService {
 	return &OPMLService{pool: pool}
 }
 
@@ -144,7 +143,7 @@ func (s *OPMLService) ExportOPML(ctx context.Context, w io.Writer) error {
 		SELECT f.url, f.title, COALESCE(f.site_url, ''), COALESCE(c.name, '')
 		FROM feeds f
 		LEFT JOIN categories c ON c.id = f.category_id
-		ORDER BY c.name, f.title`)
+		ORDER BY c.name NULLS LAST, f.title`)
 	if err != nil {
 		return fmt.Errorf("query feeds for OPML: %w", err)
 	}

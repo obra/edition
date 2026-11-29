@@ -18,8 +18,6 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/obra/edition/internal/api"
 	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/model"
@@ -70,7 +68,7 @@ func (p *recordingPoller) PollFeedNow(ctx context.Context, feedID int64) error {
 // article vote, then its cluster's vote, then the average of its topic votes.
 // Articles are dimmed when the resulting affinity is <= -0.35.
 type sqlRanker struct {
-	pool *pgxpool.Pool
+	pool db.DB
 }
 
 var _ model.ScoreRecomputer = (*sqlRanker)(nil)
@@ -80,15 +78,15 @@ func (r *sqlRanker) RecomputeRecent(ctx context.Context) error {
 		WITH scored AS (
 			SELECT a.id AS article_id,
 				COALESCE(
-					(SELECT fb.value::real
+					(SELECT CAST(fb.value AS REAL)
 					   FROM feedback fb
 					  WHERE fb.target_type = 'article' AND fb.target_id = a.id),
-					(SELECT fb.value::real
+					(SELECT CAST(fb.value AS REAL)
 					   FROM story_cluster_articles sca
 					   JOIN feedback fb
 					     ON fb.target_type = 'cluster' AND fb.target_id = sca.cluster_id
 					  WHERE sca.article_id = a.id),
-					(SELECT avg(fb.value)::real
+					(SELECT CAST(avg(fb.value) AS REAL)
 					   FROM article_topics at
 					   JOIN feedback fb
 					     ON fb.target_type = 'topic' AND fb.target_id = at.topic_id
@@ -98,7 +96,7 @@ func (r *sqlRanker) RecomputeRecent(ctx context.Context) error {
 			FROM articles a
 		)
 		INSERT INTO article_scores (article_id, affinity_score, is_dimmed, updated_at)
-		SELECT article_id, affinity, affinity <= -0.35, now() FROM scored
+		SELECT article_id, affinity, affinity <= -0.35, now() FROM scored WHERE true
 		ON CONFLICT (article_id) DO UPDATE
 		SET affinity_score = EXCLUDED.affinity_score,
 		    is_dimmed = EXCLUDED.is_dimmed,
@@ -136,7 +134,7 @@ type apiOPMLOutline struct {
 // sqlOPMLCodec implements model.OPMLCodec by parsing and writing OPML 2.0 XML
 // and reading/writing the feeds table through SQL.
 type sqlOPMLCodec struct {
-	pool *pgxpool.Pool
+	pool db.DB
 }
 
 var _ model.OPMLCodec = (*sqlOPMLCodec)(nil)
@@ -222,7 +220,7 @@ func (c *sqlOPMLCodec) ExportOPML(ctx context.Context, w io.Writer) error {
 // apiTestApp wires a real Postgres schema, real services, and a real HTTP
 // server behind the router under test.
 type apiTestApp struct {
-	pool       *pgxpool.Pool
+	pool       db.DB
 	server     *httptest.Server
 	client     *http.Client
 	discoverer *recordingDiscoverer
@@ -387,10 +385,11 @@ func (a *apiTestApp) seedTopic(t *testing.T, ctx context.Context, slug, name str
 
 func (a *apiTestApp) seedCluster(t *testing.T, ctx context.Context, headline string, memberIDs ...int64) int64 {
 	t.Helper()
+	d := a.pool.Dialect()
 	var id int64
 	if err := a.pool.QueryRow(ctx, `
 		INSERT INTO story_clusters (headline, overview_html, first_published_at, last_published_at, article_count)
-		VALUES ($1, $2, now() - interval '3 hours', now() - interval '1 hour', $3)
+		VALUES ($1, $2, `+d.AddSeconds("now()", "-10800")+`, `+d.AddSeconds("now()", "-3600")+`, $3)
 		RETURNING id`,
 		headline, "<p>"+headline+"</p>", len(memberIDs)).Scan(&id); err != nil {
 		t.Fatalf("seed cluster %q: %v", headline, err)
@@ -418,7 +417,7 @@ func (a *apiTestApp) rawFeedUnread(t *testing.T, ctx context.Context, feedID int
 	t.Helper()
 	var count int
 	if err := a.pool.QueryRow(ctx,
-		`SELECT count(*)::int FROM articles WHERE feed_id = $1 AND NOT is_read`,
+		`SELECT count(*) FROM articles WHERE feed_id = $1 AND NOT is_read`,
 		feedID).Scan(&count); err != nil {
 		t.Fatalf("count raw unread for feed %d: %v", feedID, err)
 	}

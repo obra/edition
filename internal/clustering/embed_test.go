@@ -9,9 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/obra/edition/internal/db"
-	"github.com/pgvector/pgvector-go"
 )
 
 var storyTestGUIDSeq atomic.Uint64
@@ -27,7 +25,7 @@ type storyTestArticleInput struct {
 	PublishedAt   time.Time
 }
 
-func storyTestFeed(t *testing.T, pool *pgxpool.Pool, title, feedURL string) int64 {
+func storyTestFeed(t *testing.T, pool db.DB, title, feedURL string) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(context.Background(),
@@ -38,7 +36,7 @@ func storyTestFeed(t *testing.T, pool *pgxpool.Pool, title, feedURL string) int6
 	return id
 }
 
-func storyTestInsertArticle(t *testing.T, pool *pgxpool.Pool, in storyTestArticleInput) int64 {
+func storyTestInsertArticle(t *testing.T, pool db.DB, in storyTestArticleInput) int64 {
 	t.Helper()
 	if in.LinkedURLs == nil {
 		in.LinkedURLs = []string{}
@@ -66,22 +64,22 @@ func storyTestInsertArticle(t *testing.T, pool *pgxpool.Pool, in storyTestArticl
 	return id
 }
 
-func storyTestInsertEmbedding(t *testing.T, pool *pgxpool.Pool, articleID int64, modelName string, vec []float32) {
+func storyTestInsertEmbedding(t *testing.T, pool db.DB, articleID int64, modelName string, vec []float32) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), `
 		INSERT INTO article_embeddings (article_id, model, dims, embedding)
 		VALUES ($1, $2, $3, $4)`,
-		articleID, modelName, len(vec), pgvector.NewVector(vec),
+		articleID, modelName, len(vec), db.NewVector(vec),
 	); err != nil {
 		t.Fatalf("insert embedding for article %d: %v", articleID, err)
 	}
 }
 
-func storyTestReadEmbedding(t *testing.T, pool *pgxpool.Pool, articleID int64, modelName string) (int, []float32) {
+func storyTestReadEmbedding(t *testing.T, pool db.DB, articleID int64, modelName string) (int, []float32) {
 	t.Helper()
 	var (
 		dims int
-		vec  pgvector.Vector
+		vec  db.Vector
 	)
 	if err := pool.QueryRow(context.Background(), `
 		SELECT dims, embedding

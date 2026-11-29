@@ -8,10 +8,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/jobs"
 	"github.com/obra/edition/internal/model"
 )
@@ -29,14 +26,14 @@ type TopicPreviewer interface {
 
 // TopicService manages user-defined prompt-driven topics and lists active topics.
 type TopicService struct {
-	pool      *pgxpool.Pool
+	pool      db.DB
 	queue     model.JobEnqueuer
 	previewer TopicPreviewer
 }
 
 // NewTopicService builds a TopicService. queue may be nil when background
 // backfill is not configured (for example in unit tests without a worker loop).
-func NewTopicService(pool *pgxpool.Pool, queue model.JobEnqueuer) *TopicService {
+func NewTopicService(pool db.DB, queue model.JobEnqueuer) *TopicService {
 	return &TopicService{pool: pool, queue: queue}
 }
 
@@ -127,8 +124,7 @@ func (s *TopicService) CreateTopic(ctx context.Context, name, prompt string) (*m
 		if err == nil {
 			break
 		}
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		if db.IsUniqueViolation(err) {
 			continue
 		}
 		return nil, fmt.Errorf("create custom topic: %w", err)
@@ -173,9 +169,9 @@ func (s *TopicService) UpdateTopic(ctx context.Context, id int64, patch TopicUpd
 
 	var currentSource, currentPrompt string
 	if err := tx.QueryRow(ctx,
-		`SELECT source, prompt FROM topics WHERE id = $1 FOR UPDATE`, id).
+		`SELECT source, prompt FROM topics WHERE id = $1 `+tx.Dialect().ForUpdate(), id).
 		Scan(&currentSource, &currentPrompt); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, db.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("lock topic %d: %w", id, err)
@@ -225,8 +221,8 @@ func (s *TopicService) DeleteTopic(ctx context.Context, id int64) error {
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var source string
-	if err := tx.QueryRow(ctx, `SELECT source FROM topics WHERE id = $1 FOR UPDATE`, id).Scan(&source); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, `SELECT source FROM topics WHERE id = $1 `+tx.Dialect().ForUpdate(), id).Scan(&source); err != nil {
+		if errors.Is(err, db.ErrNoRows) {
 			return ErrNotFound
 		}
 		return fmt.Errorf("lock topic %d: %w", id, err)
@@ -260,7 +256,7 @@ func (s *TopicService) enqueueBackfill(ctx context.Context, topicID int64) error
 			SELECT 1 FROM jobs
 			WHERE kind = $1
 			  AND status = 'pending'
-			  AND (payload->>'topic_id')::bigint = $2
+			  AND `+s.pool.Dialect().Cast("(payload->>'topic_id')", "bigint")+` = $2
 		)`, jobs.KindTopicBackfill, topicID).Scan(&alreadyPending); err != nil {
 		return fmt.Errorf("check pending backfill for topic %d: %w", topicID, err)
 	}

@@ -2,7 +2,7 @@
 
 Edition is a fast, self-hosted, single-user RSS and Atom feed reader designed as an attention firewall. It groups coverage of the same story into neutral multi-source briefings, organizes your subscriptions into auto-discovered and prompt-defined topic streams, and learns what you want more or less of without hiding your chronological history.
 
-Built as a single Go binary with an embedded React and TypeScript web app backed by PostgreSQL and `pgvector`.
+Built as a single Go binary with an embedded React and TypeScript web app backed by PostgreSQL and `pgvector`, or by a single SQLite file.
 
 ![Edition desktop reading stream](docs/media/edition-desktop.png)
 
@@ -44,7 +44,7 @@ Built as a single Go binary with an embedded React and TypeScript web app backed
 
 ## Architecture
 
-Edition runs a PostgreSQL-backed job queue (`FOR UPDATE SKIP LOCKED`) inside the server process. Incoming articles flow through hydration, embedding, event clustering, neutral overview generation, topic classification, and affinity ranking:
+Edition runs a database-backed job queue (`FOR UPDATE SKIP LOCKED` on PostgreSQL) inside the server process. Incoming articles flow through hydration, embedding, event clustering, neutral overview generation, topic classification, and affinity ranking:
 
 ```mermaid
 flowchart LR
@@ -59,7 +59,7 @@ flowchart LR
   Ranker --> API["Go HTTP API & Embedded React SPA"]
 ```
 
-- **Storage:** PostgreSQL 17 with `pgvector` (supports variable-dimension embeddings cleanly across 768, 1024, and 3584 dimensions).
+- **Storage:** PostgreSQL 17 with `pgvector` (supports variable-dimension embeddings cleanly across 768, 1024, and 3584 dimensions), or SQLite. `DATABASE_URL` picks the backend: a `postgres://` URL uses PostgreSQL, and `sqlite:<path>` uses one SQLite file through the pure-Go `modernc.org/sqlite` driver, so the binary still needs no cgo. On SQLite, full-text search uses FTS5 and vector similarity is computed in Go over the clustering window instead of an HNSW index. For very large archives, PostgreSQL with HNSW indexes scales further.
 - **AI pipeline:** Uses LunaRoute (`https://gw.lunaroute.com/v1`) for embeddings (`/v1/embeddings`), fast calibrated yes/no decisions (`/v1/systemone`, e.g., `djev` or `pplx-decider-v1.3`), and structured JSON generation (`/v1/responses`, e.g., `deepseek-4.1-flash-background`). All models are runtime-configurable through environment variables.
 
 ## Quick start (Docker Compose)
@@ -78,6 +78,12 @@ flowchart LR
    docker compose up -d --build
    ```
 
+   To run on SQLite with no Postgres container, use the SQLite compose file instead. The database lives in the `edition_data` volume as `/data/edition.db`:
+
+   ```bash
+   docker compose -f compose.sqlite.yaml up -d --build
+   ```
+
 3. Open `http://localhost:8080` (or `http://<your-host>:8080` over Tailscale). Check server health at:
 
    ```bash
@@ -90,7 +96,7 @@ See [`.env.example`](.env.example) for the complete list. Key environment variab
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DATABASE_URL` | `postgres://edition:edition@127.0.0.1:55432/edition?sslmode=disable` | PostgreSQL connection string |
+| `DATABASE_URL` | `postgres://edition:edition@127.0.0.1:55432/edition?sslmode=disable` | PostgreSQL connection string, or `sqlite:<path>` (for example `sqlite:./edition.db`) for SQLite |
 | `EDITION_ADDR` | `:8080` | HTTP listen address |
 | `EDITION_PORT` | `8080` | Host port exposed by `compose.yaml` |
 | `EDITION_PASSWORD` / `EDITION_PASSWORD_HASH` | *(empty)* | Optional single-user login password or bcrypt hash |
@@ -142,11 +148,17 @@ Build the standalone binary with `make build`:
 
 ## Development
 
-Requires Go 1.26+, Node.js 22+, and PostgreSQL 17 with `pgvector`.
+Requires Go 1.26+ and Node.js 22+. PostgreSQL 17 with `pgvector` is needed only for the PostgreSQL test run.
 
 ```bash
-# Run backend tests against an isolated test database
+# Run backend tests against an isolated Postgres test database
 EDITION_TEST_DATABASE_URL="postgres://edition:edition@127.0.0.1:55433/edition_test?sslmode=disable" go test -count=1 ./...
+
+# Run the same backend tests on SQLite (no database server needed)
+make test-sqlite
+
+# Run the server on a local SQLite file
+DATABASE_URL=sqlite:./edition.db ./edition serve
 
 # Run frontend unit tests, typecheck, and production bundle
 npm --prefix web test -- --run

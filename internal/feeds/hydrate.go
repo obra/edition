@@ -3,6 +3,7 @@ package feeds
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"io"
 	"net/http"
 	"net/url"
@@ -10,8 +11,8 @@ import (
 	"time"
 
 	"codeberg.org/readeck/go-readability/v2"
-	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/obra/edition/internal/db"
 )
 
 const (
@@ -24,13 +25,13 @@ const (
 // Hydrator fetches the readable article behind a feed entry and stores the
 // extracted HTML and text alongside it.
 type Hydrator struct {
-	pool   *pgxpool.Pool
+	pool   db.DB
 	client *http.Client
 }
 
 // NewHydrator builds a Hydrator that uses pool for article storage and
 // httpClient for fetches. A nil httpClient uses http.DefaultClient.
-func NewHydrator(pool *pgxpool.Pool, httpClient *http.Client) *Hydrator {
+func NewHydrator(pool db.DB, httpClient *http.Client) *Hydrator {
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
@@ -67,7 +68,7 @@ func (h *Hydrator) TargetURL(articleURL string, linkedURLs []string) string {
 func (h *Hydrator) HydrateArticle(ctx context.Context, articleID int64) error {
 	var articleURL string
 	var linkedURLs []string
-	var contentText pgtype.Text
+	var contentText sql.NullString
 	err := h.pool.QueryRow(ctx,
 		`SELECT url, linked_urls, content_text FROM articles WHERE id = $1`,
 		articleID,

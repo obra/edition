@@ -9,8 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/model"
 	"github.com/obra/edition/internal/service"
@@ -86,7 +84,7 @@ func (c *fakeOPMLCodec) ExportOPML(ctx context.Context, w io.Writer) error {
 	return err
 }
 
-func queryID(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sql string, args ...any) int64 {
+func queryID(t *testing.T, ctx context.Context, pool db.DB, sql string, args ...any) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(ctx, sql, args...).Scan(&id); err != nil {
@@ -175,7 +173,7 @@ func TestCreateUpdateDeleteFeedAndHealth(t *testing.T) {
 	}
 
 	queryID(t, ctx, pool, `
-		INSERT INTO jobs (kind, payload) VALUES ('poll_feed', '{}'::jsonb)
+		INSERT INTO jobs (kind, payload) VALUES ('poll_feed', '{}')
 		RETURNING id`)
 	queryID(t, ctx, pool, `
 		INSERT INTO articles (feed_id, guid, url, title, published_at)

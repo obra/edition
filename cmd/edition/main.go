@@ -16,8 +16,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/obra/edition/internal/app"
 	"github.com/obra/edition/internal/clustering"
 	"github.com/obra/edition/internal/config"
@@ -89,7 +87,7 @@ func parseFlags(fs *flag.FlagSet, args []string, stderr io.Writer) (int, bool) {
 }
 
 // openDatabase opens the configured database and applies migrations.
-func openDatabase(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error) {
+func openDatabase(ctx context.Context, cfg config.Config) (db.DB, error) {
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return nil, err
@@ -143,12 +141,12 @@ type importStats struct {
 	JobsEnqueued    int `json:"jobs_enqueued"`
 }
 
-// runImportFreshRSS imports a FreshRSS SQLite snapshot into Postgres.
+// runImportFreshRSS imports a FreshRSS SQLite snapshot into Edition's database.
 func runImportFreshRSS(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("import-freshrss", flag.ContinueOnError)
 	dbPath := fs.String("db", "", "path to the FreshRSS SQLite database (required)")
 	clusterDays := fs.Int("cluster-days", 30, "days of imported entries to enqueue background jobs for")
-	batchSize := fs.Int("batch-size", 2000, "entries copied per batch")
+	batchSize := fs.Int("batch-size", 2000, "entries inserted per transaction")
 	if code, ok := parseFlags(fs, args, stderr); !ok {
 		return code
 	}
@@ -322,7 +320,7 @@ func runRecluster(args []string, stdout, stderr io.Writer) int {
 			           WHERE e.article_id = a.id AND e.model = $2
 			       )
 			FROM articles a
-			WHERE a.published_at >= now() - ($1::int * interval '1 day')
+			WHERE a.published_at >= `+reclusterCutoff(pool.Dialect(), "$1")+`
 			ORDER BY a.id`, *days, cfg.EmbedModel)
 		if err != nil {
 			fmt.Fprintf(stderr, "edition recluster: query recent articles: %v\n", err)
@@ -425,4 +423,13 @@ func splitCSV(value string) []string {
 		}
 	}
 	return values
+}
+
+// reclusterCutoff returns the timestamp expression for daysParam days before
+// now. Postgres keeps its calendar-day interval arithmetic.
+func reclusterCutoff(d db.Dialect, daysParam string) string {
+	if d == db.SQLite {
+		return d.AddSeconds("now()", "-86400 * "+daysParam)
+	}
+	return "now() - (" + daysParam + "::int * interval '1 day')"
 }

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/microcosm-cc/bluemonday"
+	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/model"
 	"github.com/yuin/goldmark"
 )
@@ -26,7 +26,7 @@ Write in a clean, direct, neutral journalistic voice. No filler, no hype, and no
 
 // OverviewGenerator renders neutral multi-source overviews for story clusters.
 type OverviewGenerator struct {
-	pool         *pgxpool.Pool
+	pool         db.DB
 	llm          model.TextGenerator
 	modelName    string
 	sanitizeHTML func(string) string
@@ -34,7 +34,7 @@ type OverviewGenerator struct {
 
 // NewOverviewGenerator returns a generator. A nil sanitizer installs the
 // default allowlist policy with target="_blank" on fully qualified links.
-func NewOverviewGenerator(pool *pgxpool.Pool, llm model.TextGenerator, modelName string, sanitizeHTML func(string) string) *OverviewGenerator {
+func NewOverviewGenerator(pool db.DB, llm model.TextGenerator, modelName string, sanitizeHTML func(string) string) *OverviewGenerator {
 	if sanitizeHTML == nil {
 		policy := bluemonday.UGCPolicy()
 		policy.AddTargetBlankToFullyQualifiedLinks(true)

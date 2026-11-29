@@ -1,7 +1,8 @@
-// Package jobs provides Edition's Postgres-backed durable job queue.
+// Package jobs provides Edition's database-backed durable job queue.
 //
-// Jobs are claimed with FOR UPDATE SKIP LOCKED so several workers can drain
-// the queue without running the same row twice. A job whose handler fails is
+// Jobs are claimed inside a transaction, with FOR UPDATE SKIP LOCKED on
+// Postgres and SQLite's database write lock otherwise, so several workers can
+// drain the queue without running the same row twice. A job whose handler fails is
 // retried with exponential backoff and dead-lettered after five attempts.
 package jobs
 
@@ -14,8 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/obra/edition/internal/db"
 )
 
 // Job kinds consumed by Edition's background pipeline.
@@ -48,16 +48,16 @@ const (
 	queueErrorBackoff = time.Second
 )
 
-// Queue is a Postgres-backed job queue. It is safe for concurrent use.
+// Queue is a database-backed job queue. It is safe for concurrent use.
 type Queue struct {
-	pool *pgxpool.Pool
+	pool db.DB
 
 	mu       sync.RWMutex
 	handlers map[string]func(ctx context.Context, payload []byte) error
 }
 
 // NewQueue returns a queue backed by pool.
-func NewQueue(pool *pgxpool.Pool) *Queue {
+func NewQueue(pool db.DB) *Queue {
 	return &Queue{
 		pool:     pool,
 		handlers: make(map[string]func(ctx context.Context, payload []byte) error),
@@ -74,7 +74,7 @@ func (q *Queue) Enqueue(ctx context.Context, kind, dedupeKey string, payload any
 	}
 	_, err = q.pool.Exec(ctx, `
 		INSERT INTO jobs (kind, dedupe_key, payload)
-		VALUES ($1, NULLIF($2, ''), $3::jsonb)
+		VALUES ($1, NULLIF($2, ''), `+q.pool.Dialect().Cast("$3", "jsonb")+`)
 		ON CONFLICT (dedupe_key) DO NOTHING`, kind, dedupeKey, string(encoded))
 	if err != nil {
 		return fmt.Errorf("enqueue %s job: %w", kind, err)
@@ -120,9 +120,9 @@ func (q *Queue) claim(ctx context.Context) (claimedJob, bool, error) {
 		FROM jobs
 		WHERE status = 'pending' AND run_after <= now()
 		ORDER BY id
-		FOR UPDATE SKIP LOCKED
+		`+tx.Dialect().ForUpdateSkipLocked()+`
 		LIMIT 1`).Scan(&job.id, &job.kind, &job.payload)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return claimedJob{}, false, nil
 	}
 	if err != nil {
@@ -187,17 +187,18 @@ func (q *Queue) markDone(ctx context.Context, id int64) error {
 // atomically; below maxAttempts the job returns to 'pending' with exponential
 // backoff, and at maxAttempts it is dead-lettered as 'failed'.
 func (q *Queue) recordFailure(ctx context.Context, id int64, cause error) error {
+	d := q.pool.Dialect()
+	maxParam := d.Cast("$3", "int")
+	delay := "LEAST(" + d.Cast("$4", "double precision") + " * POWER(2, attempts), " +
+		d.Cast("$5", "double precision") + ")"
 	_, err := q.pool.Exec(ctx, `
 		UPDATE jobs
 		SET attempts = attempts + 1,
 			last_error = $2,
-			status = CASE WHEN attempts + 1 >= $3::int THEN 'failed' ELSE 'pending' END,
+			status = CASE WHEN attempts + 1 >= `+maxParam+` THEN 'failed' ELSE 'pending' END,
 			run_after = CASE
-				WHEN attempts + 1 >= $3::int THEN run_after
-				ELSE now() + LEAST(
-					interval '1 second' * ($4::double precision * POWER(2, attempts)),
-					interval '1 second' * $5::double precision
-				)
+				WHEN attempts + 1 >= `+maxParam+` THEN run_after
+				ELSE `+d.AddSeconds("now()", delay)+`
 			END
 		WHERE id = $1`, id, cause.Error(), maxAttempts, retryBaseDelay.Seconds(), retryMaxDelay.Seconds())
 	if err != nil {

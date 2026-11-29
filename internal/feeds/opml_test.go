@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/obra/edition/internal/db"
 )
 
@@ -59,7 +57,7 @@ type opmlTestFeedRow struct {
 }
 
 // opmlTestLoadFeeds reads every feed with its category name, keyed by URL.
-func opmlTestLoadFeeds(t *testing.T, pool *pgxpool.Pool) map[string]opmlTestFeedRow {
+func opmlTestLoadFeeds(t *testing.T, pool db.DB) map[string]opmlTestFeedRow {
 	t.Helper()
 	rows, err := pool.Query(context.Background(), `
 		SELECT f.url, f.title, COALESCE(f.site_url, ''), COALESCE(c.name, '')
@@ -86,7 +84,7 @@ func opmlTestLoadFeeds(t *testing.T, pool *pgxpool.Pool) map[string]opmlTestFeed
 }
 
 // opmlTestRowCount returns the number of rows in a table.
-func opmlTestRowCount(t *testing.T, pool *pgxpool.Pool, table string) int {
+func opmlTestRowCount(t *testing.T, pool db.DB, table string) int {
 	t.Helper()
 	if table != "feeds" && table != "categories" {
 		t.Fatalf("opmlTestRowCount: unsupported table %q", table)

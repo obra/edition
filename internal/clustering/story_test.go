@@ -8,9 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/obra/edition/internal/db"
-	"github.com/pgvector/pgvector-go"
 )
 
 type storyFakeDecider struct {
@@ -50,7 +48,7 @@ type storyTestClusterRow struct {
 	Centroid             []float32
 }
 
-func storyTestInsertCluster(t *testing.T, pool *pgxpool.Pool, headline string, articleCount int, first, last time.Time) int64 {
+func storyTestInsertCluster(t *testing.T, pool db.DB, headline string, articleCount int, first, last time.Time) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(context.Background(), `
@@ -65,7 +63,7 @@ func storyTestInsertCluster(t *testing.T, pool *pgxpool.Pool, headline string, a
 	return id
 }
 
-func storyTestAttachClusterArticle(t *testing.T, pool *pgxpool.Pool, clusterID, articleID int64, score float64) {
+func storyTestAttachClusterArticle(t *testing.T, pool db.DB, clusterID, articleID int64, score float64) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), `
 		INSERT INTO story_cluster_articles (cluster_id, article_id, match_score)
@@ -76,16 +74,16 @@ func storyTestAttachClusterArticle(t *testing.T, pool *pgxpool.Pool, clusterID, 
 	}
 }
 
-func storyTestLoadCluster(t *testing.T, pool *pgxpool.Pool, clusterID int64) storyTestClusterRow {
+func storyTestLoadCluster(t *testing.T, pool db.DB, clusterID int64) storyTestClusterRow {
 	t.Helper()
 	var (
-		row          storyTestClusterRow
-		centroidText string
+		row      storyTestClusterRow
+		centroid db.Vector
 	)
 	if err := pool.QueryRow(context.Background(), `
 		SELECT headline, article_count, distinct_feed_count,
 			first_published_at, last_published_at, overview_article_count,
-			COALESCE(centroid::text, '')
+			centroid
 		FROM story_clusters
 		WHERE id = $1`, clusterID).Scan(
 		&row.Headline,
@@ -94,21 +92,15 @@ func storyTestLoadCluster(t *testing.T, pool *pgxpool.Pool, clusterID int64) sto
 		&row.FirstPublishedAt,
 		&row.LastPublishedAt,
 		&row.OverviewArticleCount,
-		&centroidText,
+		&centroid,
 	); err != nil {
 		t.Fatalf("load cluster %d: %v", clusterID, err)
 	}
-	if centroidText != "" {
-		var vec pgvector.Vector
-		if err := vec.Parse(centroidText); err != nil {
-			t.Fatalf("parse centroid %q: %v", centroidText, err)
-		}
-		row.Centroid = vec.Slice()
-	}
+	row.Centroid = centroid.Slice()
 	return row
 }
 
-func storyTestMatchScore(t *testing.T, pool *pgxpool.Pool, clusterID, articleID int64) float64 {
+func storyTestMatchScore(t *testing.T, pool db.DB, clusterID, articleID int64) float64 {
 	t.Helper()
 	var score float64
 	if err := pool.QueryRow(context.Background(), `

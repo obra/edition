@@ -6,33 +6,37 @@ import (
 	"fmt"
 	"io/fs"
 	"strings"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-//go:embed migrations/*.sql
+//go:embed migrations/postgres/*.sql migrations/sqlite/*.sql
 var migrationsFS embed.FS
 
-// Migrate applies pending embedded migrations in filename order. Each
-// migration runs in its own transaction and is recorded in schema_migrations,
-// so repeated calls are no-ops. Unqualified objects are created in the
-// connection's current schema, which keeps per-test schemas isolated.
-func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return fmt.Errorf("acquire migration connection: %w", err)
-	}
-	defer conn.Release()
+// Migrate applies pending embedded migrations for the database's dialect in
+// filename order. Each migration runs in its own transaction and is recorded
+// in schema_migrations, so repeated calls are no-ops. Both dialects use the
+// same migration file names, so schema_migrations reads the same on either.
+// On Postgres, unqualified objects are created in the connection's current
+// schema, which keeps per-test schemas isolated.
+func Migrate(ctx context.Context, database DB) error {
+	dir := "migrations/" + database.Dialect().String()
 
-	if _, err := conn.Exec(ctx, `
+	createTable := `
 		CREATE TABLE IF NOT EXISTS schema_migrations (
 			version TEXT PRIMARY KEY,
 			applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
-		)`); err != nil {
+		)`
+	if database.Dialect() == SQLite {
+		createTable = `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version TEXT PRIMARY KEY,
+			applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f000+00:00', 'now'))
+		)`
+	}
+	if _, err := database.Exec(ctx, createTable); err != nil {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
 
-	entries, err := fs.ReadDir(migrationsFS, "migrations")
+	entries, err := fs.ReadDir(migrationsFS, dir)
 	if err != nil {
 		return fmt.Errorf("read embedded migrations: %w", err)
 	}
@@ -42,16 +46,16 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		if entry.IsDir() || !strings.HasSuffix(name, ".sql") {
 			continue
 		}
-		if err := applyMigration(ctx, conn, name); err != nil {
+		if err := applyMigration(ctx, database, dir, name); err != nil {
 			return fmt.Errorf("migration %s: %w", name, err)
 		}
 	}
 	return nil
 }
 
-func applyMigration(ctx context.Context, conn *pgxpool.Conn, name string) error {
+func applyMigration(ctx context.Context, database DB, dir, name string) error {
 	var applied bool
-	if err := conn.QueryRow(ctx,
+	if err := database.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = $1)`, name).
 		Scan(&applied); err != nil {
 		return fmt.Errorf("check applied: %w", err)
@@ -60,12 +64,12 @@ func applyMigration(ctx context.Context, conn *pgxpool.Conn, name string) error 
 		return nil
 	}
 
-	body, err := migrationsFS.ReadFile("migrations/" + name)
+	body, err := migrationsFS.ReadFile(dir + "/" + name)
 	if err != nil {
 		return fmt.Errorf("read: %w", err)
 	}
 
-	tx, err := conn.Begin(ctx)
+	tx, err := database.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
@@ -73,10 +77,13 @@ func applyMigration(ctx context.Context, conn *pgxpool.Conn, name string) error 
 		_ = tx.Rollback(context.Background())
 	}()
 
-	// Serialize migrations across test schemas that share one database so the
-	// CREATE EXTENSION statement cannot race between parallel test runs.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(829347521)`); err != nil {
-		return fmt.Errorf("acquire migration lock: %w", err)
+	// Serialize migrations across test schemas that share one Postgres
+	// database so the CREATE EXTENSION statement cannot race between
+	// parallel test runs. A SQLite transaction already holds the write lock.
+	if database.Dialect() == Postgres {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(829347521)`); err != nil {
+			return fmt.Errorf("acquire migration lock: %w", err)
+		}
 	}
 
 	// Re-check under the lock in case another connection applied it while we

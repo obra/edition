@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/obra/edition/internal/db"
 )
 
@@ -52,7 +51,7 @@ type storyTestOverviewRow struct {
 	UpdatedAt            time.Time
 }
 
-func storyTestLoadOverview(t *testing.T, pool *pgxpool.Pool, clusterID int64) storyTestOverviewRow {
+func storyTestLoadOverview(t *testing.T, pool db.DB, clusterID int64) storyTestOverviewRow {
 	t.Helper()
 	var row storyTestOverviewRow
 	if err := pool.QueryRow(context.Background(), `

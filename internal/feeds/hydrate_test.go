@@ -8,12 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/obra/edition/internal/db"
 )
 
-func seedArticle(t *testing.T, pool *pgxpool.Pool, articleURL string, linkedURLs []string, contentText string) int64 {
+func seedArticle(t *testing.T, pool db.DB, articleURL string, linkedURLs []string, contentText string) int64 {
 	t.Helper()
 	ctx := context.Background()
 	if linkedURLs == nil {
@@ -47,7 +45,7 @@ type articleState struct {
 	contentText      string
 }
 
-func loadArticleState(t *testing.T, pool *pgxpool.Pool, articleID int64) articleState {
+func loadArticleState(t *testing.T, pool db.DB, articleID int64) articleState {
 	t.Helper()
 	var state articleState
 	err := pool.QueryRow(context.Background(), `

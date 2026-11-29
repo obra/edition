@@ -7,18 +7,23 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	_ "modernc.org/sqlite"
 
+	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/feeds"
 	"github.com/obra/edition/internal/model"
 )
 
-// defaultFreshRSSBatchSize is the number of staged articles copied per batch.
+// defaultFreshRSSBatchSize is the number of articles inserted per transaction.
 const defaultFreshRSSBatchSize = 2000
+
+// articleInsertChunkRows bounds rows per multi-row INSERT. Each row binds
+// len(articleInsertColumns) parameters, so 500 rows stay well under SQLite's
+// 32766 and Postgres's 65535 parameter limits.
+const articleInsertChunkRows = 500
 
 // FreshRSSOptions configures a FreshRSS snapshot import. Zero or negative
 // BatchSize uses defaultFreshRSSBatchSize; zero or negative ClusterDays
@@ -43,7 +48,7 @@ type FreshRSSStats struct {
 // state from a FreshRSS SQLite snapshot into Edition. Importing the same
 // snapshot twice is idempotent: categories and feeds are reused, and an article
 // whose (feed, guid) already exists keeps its stored state.
-func ImportFreshRSS(ctx context.Context, pool *pgxpool.Pool, enqueuer model.JobEnqueuer, opts FreshRSSOptions) (FreshRSSStats, error) {
+func ImportFreshRSS(ctx context.Context, pool db.DB, enqueuer model.JobEnqueuer, opts FreshRSSOptions) (FreshRSSStats, error) {
 	var stats FreshRSSStats
 
 	batchSize := opts.BatchSize
@@ -61,16 +66,8 @@ func ImportFreshRSS(ctx context.Context, pool *pgxpool.Pool, enqueuer model.JobE
 		return stats, fmt.Errorf("open freshrss database %s: %w", opts.DBPath, err)
 	}
 
-	// One Postgres connection carries the whole import because the staging
-	// table is session-scoped.
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return stats, fmt.Errorf("acquire postgres connection: %w", err)
-	}
-	defer conn.Release()
-
 	importer := &freshRSSImporter{
-		conn:        conn,
+		pool:        pool,
 		enqueuer:    enqueuer,
 		clusterDays: opts.ClusterDays,
 		feedURLs:    make(map[int64]string),
@@ -97,7 +94,7 @@ func ImportFreshRSS(ctx context.Context, pool *pgxpool.Pool, enqueuer model.JobE
 // freshRSSImporter holds the state shared by the import phases. feedURLs maps
 // FreshRSS feed ids to their feed URL for entries with no link of their own.
 type freshRSSImporter struct {
-	conn        *pgxpool.Conn
+	pool        db.DB
 	enqueuer    model.JobEnqueuer
 	clusterDays int
 	feedURLs    map[int64]string
@@ -111,7 +108,7 @@ func (im *freshRSSImporter) importCategories(ctx context.Context, sqliteDB *sql.
 		return nil, fmt.Errorf("query freshrss categories: %w", err)
 	}
 	defer rows.Close()
-	tx, err := im.conn.Begin(ctx)
+	tx, err := im.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin category transaction: %w", err)
 	}
@@ -156,7 +153,7 @@ func (im *freshRSSImporter) importFeeds(ctx context.Context, sqliteDB *sql.DB, c
 		return nil, fmt.Errorf("query freshrss feeds: %w", err)
 	}
 	defer rows.Close()
-	tx, err := im.conn.Begin(ctx)
+	tx, err := im.pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("begin feed transaction: %w", err)
 	}
@@ -187,7 +184,7 @@ func (im *freshRSSImporter) importFeeds(ctx context.Context, sqliteDB *sql.DB, c
 			RETURNING id`,
 			feedURL, name, website.String, description.String, categoryID, freshrssID,
 		).Scan(&id)
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, db.ErrNoRows) {
 			err = tx.QueryRow(ctx, `SELECT id FROM feeds WHERE url = $1`, feedURL).Scan(&id)
 		}
 		if err != nil {
@@ -226,8 +223,8 @@ type insertedArticle struct {
 	publishedAt time.Time
 }
 
-// importEntries streams entries from SQLite and inserts them in batches
-// through the session's staging table.
+// importEntries streams entries from SQLite and inserts them in batches, one
+// transaction per batch.
 func (im *freshRSSImporter) importEntries(ctx context.Context, sqliteDB *sql.DB, feedIDs map[int64]int64, batchSize int, stats *FreshRSSStats) error {
 	rows, err := sqliteDB.QueryContext(ctx, `
 		SELECT id, guid, title, author, content, link, date, lastSeen,
@@ -238,10 +235,6 @@ func (im *freshRSSImporter) importEntries(ctx context.Context, sqliteDB *sql.DB,
 		return fmt.Errorf("query freshrss entries: %w", err)
 	}
 	defer rows.Close()
-
-	if _, err := im.conn.Exec(ctx, createStageTableSQL); err != nil {
-		return fmt.Errorf("create freshrss staging table: %w", err)
-	}
 
 	batch := make([][]any, 0, batchSize)
 	for rows.Next() {
@@ -258,7 +251,7 @@ func (im *freshRSSImporter) importEntries(ctx context.Context, sqliteDB *sql.DB,
 			// no Edition feed to attach to.
 			continue
 		}
-		batch = append(batch, stageRow(entry, feedID, im.feedURLs[entry.feedID.Int64]))
+		batch = append(batch, articleInsertRow(entry, feedID, im.feedURLs[entry.feedID.Int64]))
 		if len(batch) == batchSize {
 			if err := im.flushBatch(ctx, batch, stats); err != nil {
 				return err
@@ -277,9 +270,9 @@ func (im *freshRSSImporter) importEntries(ctx context.Context, sqliteDB *sql.DB,
 	return nil
 }
 
-// stageRow converts one FreshRSS entry into the staging table's column order.
+// articleInsertRow converts one FreshRSS entry into articleInsertColumns order.
 // feedURL is used when the entry carries no link of its own.
-func stageRow(entry freshRSSEntry, feedID int64, feedURL string) []any {
+func articleInsertRow(entry freshRSSEntry, feedID int64, feedURL string) []any {
 	title := html.UnescapeString(entry.title.String)
 	if title == "" {
 		title = "(untitled)"
@@ -332,74 +325,34 @@ func stageRow(entry freshRSSEntry, feedID int64, feedURL string) []any {
 	}
 }
 
-const createStageTableSQL = `
-CREATE TEMP TABLE IF NOT EXISTS freshrss_import_stage (
-	feed_id BIGINT,
-	guid TEXT,
-	url TEXT,
-	canonical_url TEXT,
-	linked_urls TEXT[],
-	title TEXT,
-	author TEXT,
-	content_html TEXT,
-	content_text TEXT,
-	published_at TIMESTAMPTZ,
-	is_read BOOLEAN,
-	read_at TIMESTAMPTZ,
-	is_saved BOOLEAN,
-	saved_at TIMESTAMPTZ,
-	freshrss_id BIGINT
-)`
+// articleInsertColumns lists the articles columns articleInsertRow fills, in order.
+var articleInsertColumns = []string{
+	"feed_id", "guid", "url", "canonical_url", "linked_urls", "title", "author",
+	"content_html", "content_text", "published_at", "is_read", "read_at",
+	"is_saved", "saved_at", "freshrss_id",
+}
 
-const insertStagedArticlesSQL = `
-INSERT INTO articles (feed_id, guid, url, canonical_url, linked_urls, title, author,
-                      content_html, content_text, published_at, is_read, read_at,
-                      is_saved, saved_at, freshrss_id, extraction_status)
-SELECT feed_id, guid, url, canonical_url, linked_urls, title, author,
-       content_html, content_text, published_at, is_read, read_at,
-       is_saved, saved_at, freshrss_id, 'none'
-FROM freshrss_import_stage
-ON CONFLICT (feed_id, guid) DO NOTHING
-RETURNING id, content_text, published_at`
-
-// flushBatch copies one batch into the staging table, inserts the new articles,
-// and enqueues jobs for those still inside the clustering window.
+// flushBatch inserts one batch of new articles in a single transaction, then
+// enqueues jobs for those still inside the clustering window. Jobs are
+// enqueued after commit: on SQLite the open transaction holds the write lock,
+// so an enqueue through the pool would wait for it.
 func (im *freshRSSImporter) flushBatch(ctx context.Context, batch [][]any, stats *FreshRSSStats) error {
-	if _, err := im.conn.Exec(ctx, `TRUNCATE freshrss_import_stage`); err != nil {
-		return fmt.Errorf("truncate freshrss staging table: %w", err)
-	}
-	if _, err := im.conn.Conn().CopyFrom(ctx,
-		pgx.Identifier{"freshrss_import_stage"},
-		[]string{"feed_id", "guid", "url", "canonical_url", "linked_urls", "title", "author",
-			"content_html", "content_text", "published_at", "is_read", "read_at",
-			"is_saved", "saved_at", "freshrss_id"},
-		pgx.CopyFromRows(batch),
-	); err != nil {
-		return fmt.Errorf("copy freshrss entries into staging: %w", err)
-	}
-
-	rows, err := im.conn.Query(ctx, insertStagedArticlesSQL)
+	tx, err := im.pool.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("insert staged freshrss articles: %w", err)
+		return fmt.Errorf("begin freshrss article batch: %w", err)
 	}
-	defer rows.Close()
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var inserted []insertedArticle
-	for rows.Next() {
-		var article insertedArticle
-		var contentText *string
-		if err := rows.Scan(&article.id, &contentText, &article.publishedAt); err != nil {
-			return fmt.Errorf("scan inserted freshrss article: %w", err)
+	for start := 0; start < len(batch); start += articleInsertChunkRows {
+		chunk := batch[start:min(start+articleInsertChunkRows, len(batch))]
+		if err := insertArticleChunk(ctx, tx, chunk, &inserted); err != nil {
+			return err
 		}
-		if contentText != nil {
-			article.contentText = *contentText
-		}
-		inserted = append(inserted, article)
 	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read inserted freshrss articles: %w", err)
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit freshrss article batch: %w", err)
 	}
-	rows.Close()
 
 	stats.EntriesInserted += len(inserted)
 	if im.enqueuer == nil || im.clusterDays <= 0 || len(inserted) == 0 {
@@ -420,6 +373,52 @@ func (im *freshRSSImporter) flushBatch(ctx context.Context, batch [][]any, stats
 			return fmt.Errorf("enqueue %s job for article %d: %w", kind, article.id, err)
 		}
 		stats.JobsEnqueued++
+	}
+	return nil
+}
+
+// insertArticleChunk inserts rows with one multi-row INSERT and appends the
+// articles that were new. Rows whose (feed_id, guid) already exists keep
+// their stored state.
+func insertArticleChunk(ctx context.Context, tx db.Tx, chunk [][]any, inserted *[]insertedArticle) error {
+	cols := len(articleInsertColumns)
+	var values strings.Builder
+	args := make([]any, 0, cols*len(chunk))
+	for i, row := range chunk {
+		if i > 0 {
+			values.WriteString(", ")
+		}
+		values.WriteString("(")
+		for c := range cols {
+			fmt.Fprintf(&values, "$%d, ", i*cols+c+1)
+		}
+		values.WriteString("'none')")
+		args = append(args, row...)
+	}
+
+	rows, err := tx.Query(ctx, `
+		INSERT INTO articles (`+strings.Join(articleInsertColumns, ", ")+`, extraction_status)
+		VALUES `+values.String()+`
+		ON CONFLICT (feed_id, guid) DO NOTHING
+		RETURNING id, content_text, published_at`, args...)
+	if err != nil {
+		return fmt.Errorf("insert freshrss articles: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var article insertedArticle
+		var contentText *string
+		if err := rows.Scan(&article.id, &contentText, &article.publishedAt); err != nil {
+			return fmt.Errorf("scan inserted freshrss article: %w", err)
+		}
+		if contentText != nil {
+			article.contentText = *contentText
+		}
+		*inserted = append(*inserted, article)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read inserted freshrss articles: %w", err)
 	}
 	return nil
 }

@@ -9,14 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/model"
 	"github.com/obra/edition/internal/service"
 )
 
-func insertID(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int64 {
+func insertID(t *testing.T, pool db.DB, sql string, args ...any) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(context.Background(), sql, args...).Scan(&id); err != nil {
@@ -25,14 +23,14 @@ func insertID(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) int64 {
 	return id
 }
 
-func execSeed(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
+func execSeed(t *testing.T, pool db.DB, sql string, args ...any) {
 	t.Helper()
 	if _, err := pool.Exec(context.Background(), sql, args...); err != nil {
 		t.Fatalf("exec seed statement: %v\nSQL: %s", err, sql)
 	}
 }
 
-func seedFeed(t *testing.T, pool *pgxpool.Pool, title string) int64 {
+func seedFeed(t *testing.T, pool db.DB, title string) int64 {
 	t.Helper()
 	slug := strings.ToLower(strings.ReplaceAll(title, " ", "-"))
 	return insertID(t, pool,
@@ -40,7 +38,7 @@ func seedFeed(t *testing.T, pool *pgxpool.Pool, title string) int64 {
 		"https://example.com/"+slug+".xml", title)
 }
 
-func seedTopic(t *testing.T, pool *pgxpool.Pool, slug, name string) int64 {
+func seedTopic(t *testing.T, pool db.DB, slug, name string) int64 {
 	t.Helper()
 	return insertID(t, pool,
 		`INSERT INTO topics (slug, name, description) VALUES ($1, $2, $3) RETURNING id`,
@@ -60,7 +58,7 @@ type articleSpec struct {
 	SavedAt       *time.Time
 }
 
-func seedArticle(t *testing.T, pool *pgxpool.Pool, feedID int64, spec articleSpec) int64 {
+func seedArticle(t *testing.T, pool db.DB, feedID int64, spec articleSpec) int64 {
 	t.Helper()
 	slug := strings.ToLower(strings.ReplaceAll(spec.Title, " ", "-"))
 	return insertID(t, pool, `
@@ -73,28 +71,28 @@ func seedArticle(t *testing.T, pool *pgxpool.Pool, feedID int64, spec articleSpe
 		spec.PublishedAt, spec.IsRead, spec.IsSaved, spec.SavedAt)
 }
 
-func addArticleTopic(t *testing.T, pool *pgxpool.Pool, articleID, topicID int64, confidence float32) {
+func addArticleTopic(t *testing.T, pool db.DB, articleID, topicID int64, confidence float32) {
 	t.Helper()
 	execSeed(t, pool,
 		`INSERT INTO article_topics (article_id, topic_id, confidence) VALUES ($1, $2, $3)`,
 		articleID, topicID, confidence)
 }
 
-func setArticleScore(t *testing.T, pool *pgxpool.Pool, articleID int64, affinity float32, dimmed bool) {
+func setArticleScore(t *testing.T, pool db.DB, articleID int64, affinity float32, dimmed bool) {
 	t.Helper()
 	execSeed(t, pool,
 		`INSERT INTO article_scores (article_id, affinity_score, is_dimmed) VALUES ($1, $2, $3)`,
 		articleID, affinity, dimmed)
 }
 
-func addFeedback(t *testing.T, pool *pgxpool.Pool, targetType string, targetID int64, value int16) {
+func addFeedback(t *testing.T, pool db.DB, targetType string, targetID int64, value int16) {
 	t.Helper()
 	execSeed(t, pool,
 		`INSERT INTO feedback (target_type, target_id, value) VALUES ($1, $2, $3)`,
 		targetType, targetID, value)
 }
 
-func seedCluster(t *testing.T, pool *pgxpool.Pool, headline string, lastPublished time.Time, articleIDs ...int64) int64 {
+func seedCluster(t *testing.T, pool db.DB, headline string, lastPublished time.Time, articleIDs ...int64) int64 {
 	t.Helper()
 	clusterID := insertID(t, pool, `
 		INSERT INTO story_clusters (headline, overview_html, first_published_at, last_published_at)
@@ -230,7 +228,7 @@ func TestStreamMultiTopicClusterAndSharedUnreadCounts(t *testing.T) {
 	}
 
 	rows, err := pool.Query(ctx,
-		`SELECT feed_id, count(*)::int FROM articles WHERE NOT is_read GROUP BY feed_id`)
+		`SELECT feed_id, count(*) FROM articles WHERE NOT is_read GROUP BY feed_id`)
 	if err != nil {
 		t.Fatalf("query raw feed unread counts: %v", err)
 	}
@@ -304,7 +302,7 @@ func TestStreamMultiTopicClusterAndSharedUnreadCounts(t *testing.T) {
 	}
 
 	// With every member read, the cluster stops contributing entirely.
-	execSeed(t, pool, `UPDATE articles SET is_read = true WHERE id = ANY($1)`,
+	execSeed(t, pool, `UPDATE articles SET is_read = true WHERE `+pool.Dialect().InArray("id", "$1"),
 		[]int64{articleA, articleB, articleC})
 
 	sidebar, err = svc.GetSidebar(ctx)
@@ -620,7 +618,7 @@ func TestStreamFeedScopeAndClusterFeedback(t *testing.T) {
 
 	// Once every member of cluster one is read, topic scope filter=all still
 	// includes it because a member is assigned to the topic.
-	execSeed(t, pool, `UPDATE articles SET is_read = true WHERE id = ANY($1)`,
+	execSeed(t, pool, `UPDATE articles SET is_read = true WHERE `+pool.Dialect().InArray("id", "$1"),
 		[]int64{clusterOneA, clusterOneB})
 
 	topicAll, err := svc.GetStream(ctx, model.StreamQuery{Scope: "topic", ScopeID: topicOne, Filter: "all"})

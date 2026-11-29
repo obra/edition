@@ -6,22 +6,21 @@ import (
 	"slices"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/model"
 )
 
 // MutationService applies user state changes — read, saved, and feedback — to
-// Edition's canonical Postgres tables. Methods return domain sentinel errors
+// Edition's canonical database tables. Methods return domain sentinel errors
 // when a target does not exist or a request is malformed.
 type MutationService struct {
-	pool   *pgxpool.Pool
+	pool   db.DB
 	ranker model.ScoreRecomputer
 }
 
 // NewMutationService returns a mutation service backed by pool. ranker may be
 // nil, in which case feedback changes skip score recomputation.
-func NewMutationService(pool *pgxpool.Pool, ranker model.ScoreRecomputer) *MutationService {
+func NewMutationService(pool db.DB, ranker model.ScoreRecomputer) *MutationService {
 	return &MutationService{pool: pool, ranker: ranker}
 }
 
@@ -188,7 +187,7 @@ func (s *MutationService) SetArticlesReadBulk(ctx context.Context, articleIDs []
 		SET is_read = $2,
 			read_at = CASE WHEN $2 THEN now() ELSE NULL END,
 			state_updated_at = now()
-		WHERE id = ANY($1)`, articleIDs, isRead)
+		WHERE `+s.pool.Dialect().InArray("id", "$1"), articleIDs, isRead)
 	if err != nil {
 		return 0, fmt.Errorf("set %d articles read=%t: %w", len(articleIDs), isRead, err)
 	}

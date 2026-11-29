@@ -12,8 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/obra/edition/internal/api"
 	"github.com/obra/edition/internal/clustering"
 	"github.com/obra/edition/internal/config"
@@ -45,25 +43,25 @@ const (
 
 // App holds every wired subsystem of an Edition server.
 type App struct {
-	Cfg        config.Config
-	Pool       *pgxpool.Pool
-	Queue      *jobs.Queue
-	Poller     *feeds.Poller
-	Hydrator   *feeds.Hydrator
-	Discoverer *feeds.Discoverer
-	OPML       *feeds.OPMLService
-	LunaRoute  *lunaroute.Client
-	Embedder   *clustering.ArticleEmbedder
-	Clusterer  *clustering.StoryClusterer
-	Overviewer *clustering.OverviewGenerator
-	Topics     *clustering.TopicManager
-	Ranker     *ranking.Ranker
+	Cfg          config.Config
+	Pool         db.DB
+	Queue        *jobs.Queue
+	Poller       *feeds.Poller
+	Hydrator     *feeds.Hydrator
+	Discoverer   *feeds.Discoverer
+	OPML         *feeds.OPMLService
+	LunaRoute    *lunaroute.Client
+	Embedder     *clustering.ArticleEmbedder
+	Clusterer    *clustering.StoryClusterer
+	Overviewer   *clustering.OverviewGenerator
+	Topics       *clustering.TopicManager
+	Ranker       *ranking.Ranker
 	Stream       *service.StreamService
 	Mutations    *service.MutationService
 	Feeds        *service.FeedService
 	TopicService *service.TopicService
 	Auth         *api.AuthManager
-	Handler    http.Handler
+	Handler      http.Handler
 
 	ownsPool bool
 	aiReady  bool
@@ -71,7 +69,7 @@ type App struct {
 
 // options collects the overrides New accepts.
 type options struct {
-	pool       *pgxpool.Pool
+	pool       db.DB
 	httpClient *http.Client
 	embedder   model.Embedder
 	decider    model.Decider
@@ -84,7 +82,7 @@ type Option func(*options)
 
 // WithPool makes the app use pool instead of opening one from the
 // configuration. The caller keeps ownership of the pool.
-func WithPool(pool *pgxpool.Pool) Option {
+func WithPool(pool db.DB) Option {
 	return func(o *options) { o.pool = pool }
 }
 

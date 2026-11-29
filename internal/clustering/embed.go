@@ -8,10 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/model"
-	"github.com/pgvector/pgvector-go"
 )
 
 const (
@@ -22,14 +20,14 @@ const (
 
 // ArticleEmbedder embeds article text and enqueues downstream clustering work.
 type ArticleEmbedder struct {
-	pool      *pgxpool.Pool
+	pool      db.DB
 	embedder  model.Embedder
 	enqueuer  model.JobEnqueuer
 	modelName string
 }
 
 // NewArticleEmbedder returns an embedder that writes embeddings for modelName.
-func NewArticleEmbedder(pool *pgxpool.Pool, embedder model.Embedder, enqueuer model.JobEnqueuer, modelName string) *ArticleEmbedder {
+func NewArticleEmbedder(pool db.DB, embedder model.Embedder, enqueuer model.JobEnqueuer, modelName string) *ArticleEmbedder {
 	return &ArticleEmbedder{
 		pool:      pool,
 		embedder:  embedder,
@@ -80,7 +78,7 @@ func (e *ArticleEmbedder) EmbedBatch(ctx context.Context, articleIDs []int64) er
 			SET dims = EXCLUDED.dims,
 				embedding = EXCLUDED.embedding,
 				created_at = now()`,
-			articleID, e.modelName, len(vectors[i]), pgvector.NewVector(vectors[i]),
+			articleID, e.modelName, len(vectors[i]), db.NewVector(vectors[i]),
 		); err != nil {
 			return fmt.Errorf("store embedding for article %d: %w", articleID, err)
 		}
@@ -98,7 +96,7 @@ func (e *ArticleEmbedder) EmbedBatch(ctx context.Context, articleIDs []int64) er
 	return nil
 }
 
-func storyEmbeddingText(ctx context.Context, pool *pgxpool.Pool, modelName string, articleID int64) (string, error) {
+func storyEmbeddingText(ctx context.Context, pool db.DB, modelName string, articleID int64) (string, error) {
 	var (
 		title         string
 		contentText   string
@@ -108,7 +106,7 @@ func storyEmbeddingText(ctx context.Context, pool *pgxpool.Pool, modelName strin
 		SELECT title, COALESCE(content_text, ''), COALESCE(extracted_text, '')
 		FROM articles
 		WHERE id = $1`, articleID).Scan(&title, &contentText, &extractedText)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return "", fmt.Errorf("article %d not found", articleID)
 	}
 	if err != nil {

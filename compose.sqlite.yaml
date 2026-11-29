@@ -1,0 +1,28 @@
+# Run Edition on SQLite with no Postgres container:
+#
+#   docker compose -f compose.sqlite.yaml up -d --build
+#
+# The database is one file, /data/edition.db, in the edition_data volume.
+services:
+  edition:
+    build: .
+    ports:
+      - "0.0.0.0:${EDITION_PORT:-8080}:8080"
+    volumes:
+      - edition_data:/data
+    environment:
+      DATABASE_URL: sqlite:///data/edition.db
+      EDITION_ADDR: ":8080"
+      EDITION_PASSWORD: ${EDITION_PASSWORD:-}
+      EDITION_PASSWORD_HASH: ${EDITION_PASSWORD_HASH:-}
+      EDITION_SESSION_SECRET: ${EDITION_SESSION_SECRET:-}
+      LUNAROUTE_BASE_URL: ${LUNAROUTE_BASE_URL:-https://gw.lunaroute.com/v1}
+      LUNAROUTE_API_KEY: ${LUNAROUTE_API_KEY:-}
+      EDITION_EMBED_MODEL: ${EDITION_EMBED_MODEL:-emb-qwen3}
+      EDITION_DECIDER_MODEL: ${EDITION_DECIDER_MODEL:-pplx-decider-v1.3}
+      EDITION_LLM_MODEL: ${EDITION_LLM_MODEL:-deepseek-4.1-flash-background}
+      EDITION_ALLOW_PRIVATE_FEEDS: ${EDITION_ALLOW_PRIVATE_FEEDS:-false}
+    restart: unless-stopped
+
+volumes:
+  edition_data:

@@ -19,7 +19,9 @@ RUN CGO_ENABLED=0 go build -tags embed -o /out/edition ./cmd/edition
 FROM alpine:3.21
 RUN apk add --no-cache ca-certificates tzdata \
     && addgroup -S edition \
-    && adduser -S -G edition edition
+    && adduser -S -G edition edition \
+    && mkdir /data \
+    && chown edition:edition /data
 COPY --from=build /out/edition /usr/local/bin/edition
 USER edition
 EXPOSE 8080

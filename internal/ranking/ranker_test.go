@@ -8,10 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/pgvector/pgvector-go"
-
 	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/model"
 )
@@ -178,7 +174,7 @@ func TestRankerExplicitVoteTopicAndEmbeddingAffinityAndFutureDateClamp(t *testin
 		}
 		if err := pool.QueryRow(ctx, `
 			SELECT count(*) FROM articles
-			WHERE NOT is_read AND published_at >= now() - interval '30 days'`).Scan(&targetCount); err != nil {
+			WHERE NOT is_read AND published_at >= `+rankRecentCutoff(pool.Dialect())).Scan(&targetCount); err != nil {
 			t.Fatalf("count ranking targets: %v", err)
 		}
 		if scoreCount != targetCount {
@@ -207,7 +203,7 @@ func TestRankerExplicitVoteTopicAndEmbeddingAffinityAndFutureDateClamp(t *testin
 	})
 }
 
-func rankerTestSeedFeed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, url, title string) int64 {
+func rankerTestSeedFeed(t *testing.T, ctx context.Context, pool db.DB, url, title string) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(ctx,
@@ -218,7 +214,7 @@ func rankerTestSeedFeed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, u
 	return id
 }
 
-func rankerTestSeedArticle(t *testing.T, ctx context.Context, pool *pgxpool.Pool, feedID int64, guid, title string, publishedAt time.Time, isRead bool) int64 {
+func rankerTestSeedArticle(t *testing.T, ctx context.Context, pool db.DB, feedID int64, guid, title string, publishedAt time.Time, isRead bool) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(ctx, `
@@ -231,7 +227,7 @@ func rankerTestSeedArticle(t *testing.T, ctx context.Context, pool *pgxpool.Pool
 	return id
 }
 
-func rankerTestSeedCluster(t *testing.T, ctx context.Context, pool *pgxpool.Pool, headline string, distinctFeedCount int, articleIDs ...int64) int64 {
+func rankerTestSeedCluster(t *testing.T, ctx context.Context, pool db.DB, headline string, distinctFeedCount int, articleIDs ...int64) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(ctx, `
@@ -250,17 +246,17 @@ func rankerTestSeedCluster(t *testing.T, ctx context.Context, pool *pgxpool.Pool
 	return id
 }
 
-func rankerTestSeedEmbedding(t *testing.T, ctx context.Context, pool *pgxpool.Pool, articleID int64, modelName string, vector []float32) {
+func rankerTestSeedEmbedding(t *testing.T, ctx context.Context, pool db.DB, articleID int64, modelName string, vector []float32) {
 	t.Helper()
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO article_embeddings (article_id, model, dims, embedding)
 		VALUES ($1, $2, $3, $4)`,
-		articleID, modelName, len(vector), pgvector.NewVector(vector)); err != nil {
+		articleID, modelName, len(vector), db.NewVector(vector)); err != nil {
 		t.Fatalf("seed embedding for article %d: %v", articleID, err)
 	}
 }
 
-func rankerTestSeedTopic(t *testing.T, ctx context.Context, pool *pgxpool.Pool, slug, name string) int64 {
+func rankerTestSeedTopic(t *testing.T, ctx context.Context, pool db.DB, slug, name string) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(ctx,
@@ -271,7 +267,7 @@ func rankerTestSeedTopic(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 	return id
 }
 
-func rankerTestSeedArticleTopic(t *testing.T, ctx context.Context, pool *pgxpool.Pool, articleID, topicID int64, confidence float64) {
+func rankerTestSeedArticleTopic(t *testing.T, ctx context.Context, pool db.DB, articleID, topicID int64, confidence float64) {
 	t.Helper()
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO article_topics (article_id, topic_id, confidence) VALUES ($1, $2, $3)`,
@@ -280,7 +276,7 @@ func rankerTestSeedArticleTopic(t *testing.T, ctx context.Context, pool *pgxpool
 	}
 }
 
-func rankerTestSeedFeedback(t *testing.T, ctx context.Context, pool *pgxpool.Pool, targetType string, targetID int64, value int16) {
+func rankerTestSeedFeedback(t *testing.T, ctx context.Context, pool db.DB, targetType string, targetID int64, value int16) {
 	t.Helper()
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO feedback (target_type, target_id, value) VALUES ($1, $2, $3)`,
@@ -289,14 +285,14 @@ func rankerTestSeedFeedback(t *testing.T, ctx context.Context, pool *pgxpool.Poo
 	}
 }
 
-func rankerTestScore(t *testing.T, ctx context.Context, pool *pgxpool.Pool, articleID int64) (float32, bool, bool) {
+func rankerTestScore(t *testing.T, ctx context.Context, pool db.DB, articleID int64) (float32, bool, bool) {
 	t.Helper()
 	var affinity float32
 	var dimmed bool
 	err := pool.QueryRow(ctx,
 		`SELECT affinity_score, is_dimmed FROM article_scores WHERE article_id = $1`, articleID).
 		Scan(&affinity, &dimmed)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return 0, false, false
 	}
 	if err != nil {
@@ -305,11 +301,53 @@ func rankerTestScore(t *testing.T, ctx context.Context, pool *pgxpool.Pool, arti
 	return affinity, dimmed, true
 }
 
-func rankerTestIsRead(t *testing.T, ctx context.Context, pool *pgxpool.Pool, articleID int64) bool {
+func rankerTestIsRead(t *testing.T, ctx context.Context, pool db.DB, articleID int64) bool {
 	t.Helper()
 	var isRead bool
 	if err := pool.QueryRow(ctx, `SELECT is_read FROM articles WHERE id = $1`, articleID).Scan(&isRead); err != nil {
 		t.Fatalf("read is_read for %d: %v", articleID, err)
 	}
 	return isRead
+}
+
+func TestRankerUpsertsScoresAcrossInsertChunks(t *testing.T) {
+	ctx := context.Background()
+	pool := db.NewTestPool(t)
+
+	feedID := rankerTestSeedFeed(t, ctx, pool, "https://example.com/bulk.xml", "Bulk Feed")
+	// One full chunk plus a partial one exercises the chunk boundary.
+	articleCount := 2*rankUpsertChunkRows + 1
+	if _, err := pool.Exec(ctx, `
+		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $2)
+		INSERT INTO articles (feed_id, guid, url, title, published_at)
+		SELECT $1, 'bulk-' || i, 'https://example.com/bulk-' || i, 'Bulk article', now() FROM n`,
+		feedID, articleCount); err != nil {
+		t.Fatalf("seed bulk articles: %v", err)
+	}
+	// A stale score proves the upsert overwrites existing rows.
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO article_scores (article_id, affinity_score, is_dimmed)
+		SELECT id, 0.9, true FROM articles WHERE guid = 'bulk-1'`); err != nil {
+		t.Fatalf("seed stale score: %v", err)
+	}
+
+	ranker := NewRanker(pool, "emb-test", -0.5)
+	if err := ranker.RecomputeRecent(ctx); err != nil {
+		t.Fatalf("RecomputeRecent: %v", err)
+	}
+
+	var count, nonZero, dimmed int
+	if err := pool.QueryRow(ctx, `
+		SELECT count(*),
+		       count(*) FILTER (WHERE affinity_score <> 0),
+		       count(*) FILTER (WHERE is_dimmed)
+		FROM article_scores`).Scan(&count, &nonZero, &dimmed); err != nil {
+		t.Fatalf("count article_scores: %v", err)
+	}
+	if count != articleCount {
+		t.Errorf("article_scores rows = %d, want %d", count, articleCount)
+	}
+	if nonZero != 0 || dimmed != 0 {
+		t.Errorf("rows with nonzero affinity = %d, dimmed = %d; want 0 and 0", nonZero, dimmed)
+	}
 }

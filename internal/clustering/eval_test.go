@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/model"
 )
@@ -257,7 +255,7 @@ func TestRunClusterEvalValidation(t *testing.T) {
 	}
 }
 
-func evalTestSeedFeed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, url, title string) int64 {
+func evalTestSeedFeed(t *testing.T, ctx context.Context, pool db.DB, url, title string) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(ctx,
@@ -268,7 +266,7 @@ func evalTestSeedFeed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, url
 	return id
 }
 
-func evalTestSeedArticle(t *testing.T, ctx context.Context, pool *pgxpool.Pool, feedID int64, guid, title, content string, publishedAt time.Time) int64 {
+func evalTestSeedArticle(t *testing.T, ctx context.Context, pool db.DB, feedID int64, guid, title, content string, publishedAt time.Time) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(ctx, `
@@ -281,7 +279,7 @@ func evalTestSeedArticle(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 	return id
 }
 
-func evalTestSeedCluster(t *testing.T, ctx context.Context, pool *pgxpool.Pool, headline string, distinctFeedCount int, articleIDs ...int64) int64 {
+func evalTestSeedCluster(t *testing.T, ctx context.Context, pool db.DB, headline string, distinctFeedCount int, articleIDs ...int64) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(ctx, `
@@ -300,7 +298,7 @@ func evalTestSeedCluster(t *testing.T, ctx context.Context, pool *pgxpool.Pool, 
 	return id
 }
 
-func evalTestSeedTopic(t *testing.T, ctx context.Context, pool *pgxpool.Pool, slug, name string) int64 {
+func evalTestSeedTopic(t *testing.T, ctx context.Context, pool db.DB, slug, name string) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(ctx,
@@ -311,7 +309,7 @@ func evalTestSeedTopic(t *testing.T, ctx context.Context, pool *pgxpool.Pool, sl
 	return id
 }
 
-func evalTestSeedArticleTopic(t *testing.T, ctx context.Context, pool *pgxpool.Pool, articleID, topicID int64, confidence float64) {
+func evalTestSeedArticleTopic(t *testing.T, ctx context.Context, pool db.DB, articleID, topicID int64, confidence float64) {
 	t.Helper()
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO article_topics (article_id, topic_id, confidence) VALUES ($1, $2, $3)`,
@@ -320,7 +318,7 @@ func evalTestSeedArticleTopic(t *testing.T, ctx context.Context, pool *pgxpool.P
 	}
 }
 
-func evalTestSeedFeedback(t *testing.T, ctx context.Context, pool *pgxpool.Pool, targetType string, targetID int64, value int16) {
+func evalTestSeedFeedback(t *testing.T, ctx context.Context, pool db.DB, targetType string, targetID int64, value int16) {
 	t.Helper()
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO feedback (target_type, target_id, value) VALUES ($1, $2, $3)`,
@@ -329,7 +327,7 @@ func evalTestSeedFeedback(t *testing.T, ctx context.Context, pool *pgxpool.Pool,
 	}
 }
 
-func evalTestSnapshot(t *testing.T, ctx context.Context, pool *pgxpool.Pool) map[string]string {
+func evalTestSnapshot(t *testing.T, ctx context.Context, pool db.DB) map[string]string {
 	t.Helper()
 	queries := map[string]string{
 		"articles": `SELECT coalesce(string_agg(row_to_json(x)::text, E'\n' ORDER BY x.id), '')
@@ -347,6 +345,9 @@ func evalTestSnapshot(t *testing.T, ctx context.Context, pool *pgxpool.Pool) map
 		"article_scores": `SELECT coalesce(string_agg(row_to_json(x)::text, E'\n' ORDER BY x.article_id), '')
 			FROM article_scores x`,
 	}
+	if pool.Dialect() == db.SQLite {
+		queries = evalTestSQLiteSnapshotQueries(t, ctx, pool)
+	}
 	snapshot := make(map[string]string, len(queries))
 	for table, query := range queries {
 		var value string
@@ -356,4 +357,43 @@ func evalTestSnapshot(t *testing.T, ctx context.Context, pool *pgxpool.Pool) map
 		snapshot[table] = value
 	}
 	return snapshot
+}
+
+// evalTestSQLiteSnapshotQueries mirrors evalTestSnapshot's row_to_json
+// queries on SQLite, which has no row_to_json. Each row becomes the quote()d
+// value of every column, which also covers vector BLOBs.
+func evalTestSQLiteSnapshotQueries(t *testing.T, ctx context.Context, pool db.DB) map[string]string {
+	t.Helper()
+	orderBy := map[string]string{
+		"articles":               "x.id",
+		"story_clusters":         "x.id",
+		"story_cluster_articles": "x.cluster_id, x.article_id",
+		"topics":                 "x.id",
+		"article_topics":         "x.article_id, x.topic_id",
+		"feedback":               "x.id",
+		"article_scores":         "x.article_id",
+	}
+	queries := make(map[string]string, len(orderBy))
+	for table, order := range orderBy {
+		rows, err := pool.Query(ctx, `SELECT name FROM pragma_table_info($1) ORDER BY cid`, table)
+		if err != nil {
+			t.Fatalf("list %s columns: %v", table, err)
+		}
+		var columns []string
+		for rows.Next() {
+			var name string
+			if err := rows.Scan(&name); err != nil {
+				rows.Close()
+				t.Fatalf("scan %s column: %v", table, err)
+			}
+			columns = append(columns, "quote(x."+name+")")
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil || len(columns) == 0 {
+			t.Fatalf("list %s columns: %v (%d columns)", table, err, len(columns))
+		}
+		queries[table] = fmt.Sprintf(`SELECT coalesce(string_agg(%s, char(10) ORDER BY %s), '') FROM %s x`,
+			strings.Join(columns, " || ',' || "), order, table)
+	}
+	return queries
 }

@@ -2,6 +2,7 @@ package feeds
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,9 +12,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/obra/edition/internal/db"
 )
@@ -69,7 +67,7 @@ type pollerTestArticle struct {
 	fetchedAt    time.Time
 }
 
-func pollerTestLoadArticles(t *testing.T, pool *pgxpool.Pool, feedID int64) []pollerTestArticle {
+func pollerTestLoadArticles(t *testing.T, pool db.DB, feedID int64) []pollerTestArticle {
 	t.Helper()
 	rows, err := pool.Query(context.Background(), `
 		SELECT id, guid, url, COALESCE(canonical_url, ''), linked_urls, title,
@@ -112,7 +110,7 @@ func pollerTestFindArticle(t *testing.T, articles []pollerTestArticle, guid stri
 	return pollerTestArticle{}
 }
 
-func pollerTestCountArticles(t *testing.T, pool *pgxpool.Pool, feedID int64) int {
+func pollerTestCountArticles(t *testing.T, pool db.DB, feedID int64) int {
 	t.Helper()
 	var count int
 	if err := pool.QueryRow(context.Background(),
@@ -129,13 +127,13 @@ type pollerTestFeedState struct {
 	lastModified    string
 	siteURL         string
 	pollIntervalSec int
-	nextPollAt      pgtype.Timestamptz
-	lastPolledAt    pgtype.Timestamptz
+	nextPollAt      sql.NullTime
+	lastPolledAt    sql.NullTime
 	lastError       string
 	errorCount      int
 }
 
-func pollerTestLoadFeed(t *testing.T, pool *pgxpool.Pool, feedID int64) pollerTestFeedState {
+func pollerTestLoadFeed(t *testing.T, pool db.DB, feedID int64) pollerTestFeedState {
 	t.Helper()
 	var state pollerTestFeedState
 	err := pool.QueryRow(context.Background(), `

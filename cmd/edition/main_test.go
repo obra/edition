@@ -20,8 +20,6 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/obra/edition/internal/api"
 	"github.com/obra/edition/internal/app"
 	"github.com/obra/edition/internal/config"
@@ -927,7 +925,7 @@ func TestReclusterReembedsArticlesMissingConfiguredModel(t *testing.T) {
 	}
 }
 
-func insertFeed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, rawURL, title string) int64 {
+func insertFeed(t *testing.T, ctx context.Context, pool db.DB, rawURL, title string) int64 {
 	t.Helper()
 
 	var id int64
@@ -939,7 +937,7 @@ func insertFeed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, rawURL, t
 	return id
 }
 
-func drainQueue(t *testing.T, ctx context.Context, pool *pgxpool.Pool, queue *jobs.Queue) {
+func drainQueue(t *testing.T, ctx context.Context, pool db.DB, queue *jobs.Queue) {
 	t.Helper()
 
 	for i := 0; i < 1000; i++ {
@@ -954,7 +952,7 @@ func drainQueue(t *testing.T, ctx context.Context, pool *pgxpool.Pool, queue *jo
 	t.Fatal("queue did not drain after 1000 jobs")
 }
 
-func assertQueueIdle(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
+func assertQueueIdle(t *testing.T, ctx context.Context, pool db.DB) {
 	t.Helper()
 
 	rows, err := pool.Query(ctx, `
@@ -985,7 +983,7 @@ func assertQueueIdle(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	}
 }
 
-func enqueueTopicAssignments(t *testing.T, ctx context.Context, pool *pgxpool.Pool, queue *jobs.Queue) {
+func enqueueTopicAssignments(t *testing.T, ctx context.Context, pool db.DB, queue *jobs.Queue) {
 	t.Helper()
 
 	rows, err := pool.Query(ctx, `SELECT id FROM articles ORDER BY id`)
@@ -1125,10 +1123,20 @@ func assertSidebar(t *testing.T, sidebar model.SidebarData, allUnread, topicUnre
 	}
 }
 
-// schemaDSN builds a DSN that points at the per-test schema so CLI
-// subcommands operate on the same migrated data as the wired app.
-func schemaDSN(t *testing.T, ctx context.Context, pool *pgxpool.Pool) string {
+// schemaDSN builds a DSN that points at the per-test schema (Postgres) or
+// database file (SQLite) so CLI subcommands operate on the same migrated data
+// as the wired app.
+func schemaDSN(t *testing.T, ctx context.Context, pool db.DB) string {
 	t.Helper()
+
+	if pool.Dialect() == db.SQLite {
+		var file string
+		if err := pool.QueryRow(ctx,
+			`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&file); err != nil {
+			t.Fatalf("read test database file: %v", err)
+		}
+		return "sqlite:" + file
+	}
 
 	var schema string
 	if err := pool.QueryRow(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {

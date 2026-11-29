@@ -8,15 +8,13 @@ import (
 	"math"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/obra/edition/internal/db"
 )
 
 const (
-	rankRecentWindowSQL       = "30 days"
+	rankRecentWindowDays      = 30
 	rankSimilarityFloor       = 0.55
 	rankTopFeedbackSources    = 3
 	rankFeedbackHalfLifeDays  = 90.0
@@ -24,13 +22,16 @@ const (
 	rankEmbedWeight           = 0.45
 	rankAgeHalfLifeHours      = 36.0
 	rankFeedCorroborationCoef = 0.35
+	// rankUpsertChunkRows bounds rows per multi-row INSERT, keeping the
+	// three parameters per row well under both backends' parameter limits.
+	rankUpsertChunkRows = 500
 )
 
 // Ranker recomputes article affinity and dim state from explicit feedback,
 // topic votes, and embedding similarity to previously rated articles and
 // story clusters.
 type Ranker struct {
-	pool         *pgxpool.Pool
+	pool         db.DB
 	embedModel   string
 	dimThreshold float64
 }
@@ -38,7 +39,7 @@ type Ranker struct {
 // NewRanker builds a Ranker. embedModel selects which article and cluster
 // vectors participate in the embedding component; dimThreshold is the
 // affinity at or below which an article is soft-dimmed.
-func NewRanker(pool *pgxpool.Pool, embedModel string, dimThreshold float64) *Ranker {
+func NewRanker(pool db.DB, embedModel string, dimThreshold float64) *Ranker {
 	return &Ranker{pool: pool, embedModel: embedModel, dimThreshold: dimThreshold}
 }
 
@@ -164,7 +165,7 @@ func (r *Ranker) loadTargets(ctx context.Context) ([]rankArticleState, error) {
 		SELECT id, feed_id, published_at
 		FROM articles
 		WHERE NOT is_read
-		  AND published_at >= now() - interval '`+rankRecentWindowSQL+`'`)
+		  AND published_at >= `+rankRecentCutoff(r.pool.Dialect()))
 	if err != nil {
 		return nil, fmt.Errorf("rank: load targets: %w", err)
 	}
@@ -185,11 +186,12 @@ func (r *Ranker) loadTargets(ctx context.Context) ([]rankArticleState, error) {
 }
 
 func (r *Ranker) loadClusterContext(ctx context.Context, articleIDs []int64) (map[int64]int64, map[int64]int, error) {
+	d := r.pool.Dialect()
 	rows, err := r.pool.Query(ctx, `
 		SELECT sca.article_id, sca.cluster_id, sc.distinct_feed_count
 		FROM story_cluster_articles sca
 		JOIN story_clusters sc ON sc.id = sca.cluster_id
-		WHERE sca.article_id = ANY($1::bigint[])`, articleIDs)
+		WHERE `+d.InArray("sca.article_id", d.Cast("$1", "bigint[]")), articleIDs)
 	if err != nil {
 		return nil, nil, fmt.Errorf("rank: load cluster membership: %w", err)
 	}
@@ -229,10 +231,11 @@ func (r *Ranker) loadVotes(ctx context.Context, targetType string, targetIDs []i
 	if len(targetIDs) == 0 {
 		return votes, nil
 	}
+	d := r.pool.Dialect()
 	rows, err := r.pool.Query(ctx, `
 		SELECT target_id, value
 		FROM feedback
-		WHERE target_type = $1 AND target_id = ANY($2::bigint[])`, targetType, targetIDs)
+		WHERE target_type = $1 AND `+d.InArray("target_id", d.Cast("$2", "bigint[]")), targetType, targetIDs)
 	if err != nil {
 		return nil, fmt.Errorf("rank: load %s feedback: %w", targetType, err)
 	}
@@ -253,15 +256,19 @@ func (r *Ranker) loadVotes(ctx context.Context, targetType string, targetIDs []i
 }
 
 func (r *Ranker) loadTopicScores(ctx context.Context, articleIDs []int64) (map[int64]float64, error) {
+	// SQLite needs no casts: confidence is a REAL column, so the products
+	// and sums are already floating point.
+	d := r.pool.Dialect()
+	confidence := d.Cast("at.confidence", "float8")
 	rows, err := r.pool.Query(ctx, `
 		SELECT at.article_id,
 		       COALESCE(
-		           SUM(f.value::float8 * at.confidence::float8) /
-		           NULLIF(SUM(at.confidence::float8), 0),
+		           SUM(`+d.Cast("f.value", "float8")+` * `+confidence+`) /
+		           NULLIF(SUM(`+confidence+`), 0),
 		           0)
 		FROM article_topics at
 		JOIN feedback f ON f.target_type = 'topic' AND f.target_id = at.topic_id
-		WHERE at.article_id = ANY($1::bigint[])
+		WHERE `+d.InArray("at.article_id", d.Cast("$1", "bigint[]"))+`
 		GROUP BY at.article_id`, articleIDs)
 	if err != nil {
 		return nil, fmt.Errorf("rank: load topic scores: %w", err)
@@ -284,10 +291,11 @@ func (r *Ranker) loadTopicScores(ctx context.Context, articleIDs []int64) (map[i
 }
 
 func (r *Ranker) loadArticleEmbeddings(ctx context.Context, articleIDs []int64) (map[int64][]float32, error) {
+	d := r.pool.Dialect()
 	rows, err := r.pool.Query(ctx, `
-		SELECT article_id, embedding::text
+		SELECT article_id, embedding
 		FROM article_embeddings
-		WHERE model = $1 AND article_id = ANY($2::bigint[])`, r.embedModel, articleIDs)
+		WHERE model = $1 AND `+d.InArray("article_id", d.Cast("$2", "bigint[]")), r.embedModel, articleIDs)
 	if err != nil {
 		return nil, fmt.Errorf("rank: load article embeddings: %w", err)
 	}
@@ -296,15 +304,11 @@ func (r *Ranker) loadArticleEmbeddings(ctx context.Context, articleIDs []int64) 
 	vectors := make(map[int64][]float32, len(articleIDs))
 	for rows.Next() {
 		var articleID int64
-		var encoded string
-		if err := rows.Scan(&articleID, &encoded); err != nil {
+		var vector db.Vector
+		if err := rows.Scan(&articleID, &vector); err != nil {
 			return nil, fmt.Errorf("rank: scan article embedding: %w", err)
 		}
-		vector, err := rankParseVector(encoded)
-		if err != nil {
-			return nil, fmt.Errorf("rank: parse article embedding %d: %w", articleID, err)
-		}
-		vectors[articleID] = vector
+		vectors[articleID] = vector.Slice()
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("rank: read article embeddings: %w", err)
@@ -316,7 +320,7 @@ func (r *Ranker) loadFeedbackSources(ctx context.Context) ([]rankFeedbackSource,
 	sources := make([]rankFeedbackSource, 0)
 
 	rows, err := r.pool.Query(ctx, `
-		SELECT f.value, f.created_at, ae.embedding::text
+		SELECT f.value, f.created_at, ae.embedding
 		FROM feedback f
 		JOIN article_embeddings ae
 		  ON ae.article_id = f.target_id AND ae.model = $1
@@ -326,16 +330,12 @@ func (r *Ranker) loadFeedbackSources(ctx context.Context) ([]rankFeedbackSource,
 	}
 	for rows.Next() {
 		var source rankFeedbackSource
-		var encoded string
-		if err := rows.Scan(&source.value, &source.createdAt, &encoded); err != nil {
+		var vector db.Vector
+		if err := rows.Scan(&source.value, &source.createdAt, &vector); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("rank: scan article feedback vector: %w", err)
 		}
-		source.vector, err = rankParseVector(encoded)
-		if err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("rank: parse article feedback vector: %w", err)
-		}
+		source.vector = vector.Slice()
 		sources = append(sources, source)
 	}
 	if err := rows.Err(); err != nil {
@@ -345,7 +345,7 @@ func (r *Ranker) loadFeedbackSources(ctx context.Context) ([]rankFeedbackSource,
 	rows.Close()
 
 	rows, err = r.pool.Query(ctx, `
-		SELECT f.value, f.created_at, sc.centroid::text
+		SELECT f.value, f.created_at, sc.centroid
 		FROM feedback f
 		JOIN story_clusters sc ON sc.id = f.target_id
 		WHERE f.target_type = 'cluster'
@@ -358,14 +358,11 @@ func (r *Ranker) loadFeedbackSources(ctx context.Context) ([]rankFeedbackSource,
 
 	for rows.Next() {
 		var source rankFeedbackSource
-		var encoded string
-		if err := rows.Scan(&source.value, &source.createdAt, &encoded); err != nil {
+		var vector db.Vector
+		if err := rows.Scan(&source.value, &source.createdAt, &vector); err != nil {
 			return nil, fmt.Errorf("rank: scan cluster feedback vector: %w", err)
 		}
-		source.vector, err = rankParseVector(encoded)
-		if err != nil {
-			return nil, fmt.Errorf("rank: parse cluster feedback vector: %w", err)
-		}
+		source.vector = vector.Slice()
 		sources = append(sources, source)
 	}
 	if err := rows.Err(); err != nil {
@@ -374,29 +371,50 @@ func (r *Ranker) loadFeedbackSources(ctx context.Context) ([]rankFeedbackSource,
 	return sources, nil
 }
 
+// upsertScores writes rows in one transaction, as multi-row INSERTs of up to
+// rankUpsertChunkRows rows each.
 func (r *Ranker) upsertScores(ctx context.Context, rows []rankScoreRow) error {
-	batch := &pgx.Batch{}
-	for _, row := range rows {
-		batch.Queue(`
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("rank: begin article_scores upsert: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	for start := 0; start < len(rows); start += rankUpsertChunkRows {
+		chunk := rows[start:min(start+rankUpsertChunkRows, len(rows))]
+		values := make([]byte, 0, len(chunk)*24)
+		args := make([]any, 0, 3*len(chunk))
+		for i, row := range chunk {
+			if i > 0 {
+				values = append(values, ", "...)
+			}
+			n := 3 * i
+			values = fmt.Appendf(values, "($%d, $%d, $%d, now())", n+1, n+2, n+3)
+			args = append(args, row.articleID, row.affinity, row.dimmed)
+		}
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO article_scores (article_id, affinity_score, is_dimmed, updated_at)
-			VALUES ($1, $2, $3, now())
+			VALUES `+string(values)+`
 			ON CONFLICT (article_id) DO UPDATE
 			SET affinity_score = EXCLUDED.affinity_score,
 			    is_dimmed = EXCLUDED.is_dimmed,
-			    updated_at = EXCLUDED.updated_at`,
-			row.articleID, row.affinity, row.dimmed)
-	}
-	results := r.pool.SendBatch(ctx, batch)
-	for range rows {
-		if _, err := results.Exec(); err != nil {
-			_ = results.Close()
+			    updated_at = EXCLUDED.updated_at`, args...); err != nil {
 			return fmt.Errorf("rank: upsert article_scores: %w", err)
 		}
 	}
-	if err := results.Close(); err != nil {
-		return fmt.Errorf("rank: close article_scores batch: %w", err)
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("rank: commit article_scores upsert: %w", err)
 	}
 	return nil
+}
+
+// rankRecentCutoff returns the timestamp expression for the start of the
+// recompute window. Postgres keeps its calendar-day interval arithmetic.
+func rankRecentCutoff(d db.Dialect) string {
+	if d == db.SQLite {
+		return d.AddSeconds("now()", strconv.Itoa(-rankRecentWindowDays*24*60*60))
+	}
+	return "now() - interval '" + strconv.Itoa(rankRecentWindowDays) + " days'"
 }
 
 func rankEmbedScore(target []float32, sources []rankFeedbackSource, now time.Time) float64 {
@@ -472,23 +490,4 @@ func rankCosineSimilarity(a, b []float32) float64 {
 		return 0
 	}
 	return dot / (math.Sqrt(normA) * math.Sqrt(normB))
-}
-
-func rankParseVector(encoded string) ([]float32, error) {
-	encoded = strings.TrimSpace(encoded)
-	encoded = strings.TrimPrefix(encoded, "[")
-	encoded = strings.TrimSuffix(encoded, "]")
-	if encoded == "" {
-		return nil, nil
-	}
-	parts := strings.Split(encoded, ",")
-	vector := make([]float32, len(parts))
-	for i, part := range parts {
-		value, err := strconv.ParseFloat(strings.TrimSpace(part), 32)
-		if err != nil {
-			return nil, fmt.Errorf("parse component %d: %w", i, err)
-		}
-		vector[i] = float32(value)
-	}
-	return vector, nil
 }

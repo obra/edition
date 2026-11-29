@@ -19,6 +19,11 @@ const (
 	syncCursorLookback      = 5 * time.Second
 )
 
+// syncWindowStart is the earliest published time inside the sync window.
+func syncWindowStart() time.Time {
+	return time.Now().UTC().Add(-syncWindowDays * 24 * time.Hour)
+}
+
 // GetSync builds either a full local-first reading snapshot (when since is nil)
 // or an incremental delta containing only clusters and articles created or
 // modified since *since.
@@ -113,7 +118,7 @@ func (s *StreamService) loadSyncActiveClusterIDs(ctx context.Context) ([]int64, 
 	rows, err := s.pool.Query(ctx, `
 		SELECT sc.id
 		FROM story_clusters sc
-		WHERE sc.last_published_at >= now() - ($1::int * interval '1 day')
+		WHERE sc.last_published_at >= $1
 		   OR EXISTS (
 				SELECT 1
 				FROM story_cluster_articles sca
@@ -121,7 +126,7 @@ func (s *StreamService) loadSyncActiveClusterIDs(ctx context.Context) ([]int64, 
 				WHERE sca.cluster_id = sc.id AND (NOT a.is_read OR a.is_saved)
 		   )
 		ORDER BY sc.last_published_at DESC, sc.id DESC
-		LIMIT $2`, syncWindowDays, syncMaxClusters)
+		LIMIT $2`, syncWindowStart(), syncMaxClusters)
 	if err != nil {
 		return nil, fmt.Errorf("sync active clusters: %w", err)
 	}
@@ -144,11 +149,12 @@ func (s *StreamService) loadSyncChangedClusterIDs(ctx context.Context, since tim
 	if len(activeIDs) == 0 {
 		return []int64{}, nil
 	}
+	d := s.pool.Dialect()
 	rows, err := s.pool.Query(ctx, `
 		SELECT sc.id
 		FROM story_clusters sc
 		LEFT JOIN feedback fb ON fb.target_type = 'cluster' AND fb.target_id = sc.id
-		WHERE sc.id = ANY($1::bigint[])
+		WHERE `+d.InArray("sc.id", d.Cast("$1", "bigint[]"))+`
 		  AND (
 				sc.updated_at >= $2
 				OR COALESCE(fb.updated_at >= $2, false)
@@ -203,12 +209,13 @@ func (s *StreamService) loadSyncClusters(ctx context.Context, clusterIDs []int64
 		feedbackValue   int16
 	}
 
+	d := s.pool.Dialect()
 	rows, err := s.pool.Query(ctx, `
 		SELECT sc.id, sc.headline, COALESCE(sc.overview_html, ''),
-		       sc.last_published_at, sc.updated_at, COALESCE(fb.value, 0)::int
+		       sc.last_published_at, sc.updated_at, COALESCE(fb.value, 0)
 		FROM story_clusters sc
 		LEFT JOIN feedback fb ON fb.target_type = 'cluster' AND fb.target_id = sc.id
-		WHERE sc.id = ANY($1::bigint[])
+		WHERE `+d.InArray("sc.id", d.Cast("$1", "bigint[]"))+`
 		ORDER BY sc.last_published_at DESC, sc.id DESC`, clusterIDs)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load sync clusters: %w", err)
@@ -237,14 +244,14 @@ func (s *StreamService) loadSyncClusters(ctx context.Context, clusterIDs []int64
 	mRows, err := s.pool.Query(ctx, `
 		SELECT sca.cluster_id, a.id, a.feed_id, a.published_at,
 		       a.is_read, a.is_saved,
-		       COALESCE(fb.value::real, s.affinity_score, 0)::float8,
+		       COALESCE(CAST(fb.value AS REAL), s.affinity_score, 0),
 		       COALESCE(s.is_dimmed, false) OR COALESCE(fb.value = -1, false),
-		       GREATEST(length(COALESCE(a.content_text, '')), length(COALESCE(a.extracted_text, '')))::int
+		       GREATEST(length(COALESCE(a.content_text, '')), length(COALESCE(a.extracted_text, '')))
 		FROM story_cluster_articles sca
 		JOIN articles a ON a.id = sca.article_id
 		LEFT JOIN article_scores s ON s.article_id = a.id
 		LEFT JOIN feedback fb ON fb.target_type = 'article' AND fb.target_id = a.id
-		WHERE sca.cluster_id = ANY($1::bigint[])
+		WHERE `+d.InArray("sca.cluster_id", d.Cast("$1", "bigint[]"))+`
 		ORDER BY sca.cluster_id, a.published_at DESC, a.id ASC`, clusterIDs)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load sync cluster members: %w", err)
@@ -347,6 +354,7 @@ func (s *StreamService) loadFullSyncArticleIDs(ctx context.Context, limit int, c
 	// Include: all saved articles + all cluster members + top N newest articles
 	// in the 14-day window (unread prioritized first so the local corpus covers
 	// every active story).
+	d := s.pool.Dialect()
 	rows, err := s.pool.Query(ctx, `
 		WITH saved_ids AS (
 			SELECT id FROM articles WHERE is_saved = true
@@ -354,7 +362,7 @@ func (s *StreamService) loadFullSyncArticleIDs(ctx context.Context, limit int, c
 		recent_ids AS (
 			SELECT id
 			FROM articles
-			WHERE published_at >= now() - ($1::int * interval '1 day')
+			WHERE published_at >= $1
 			ORDER BY is_read ASC, published_at DESC, id DESC
 			LIMIT $2
 		)
@@ -363,8 +371,8 @@ func (s *StreamService) loadFullSyncArticleIDs(ctx context.Context, limit int, c
 			UNION ALL
 			SELECT id FROM recent_ids
 			UNION ALL
-			SELECT unnest($3::bigint[]) AS id
-		) combined`, syncWindowDays, limit, clusterMemberIDs)
+			SELECT value AS id FROM `+d.ArrayElements(d.Cast("$3", "bigint[]"))+`
+		) combined`, syncWindowStart(), limit, clusterMemberIDs)
 	if err != nil {
 		return nil, fmt.Errorf("sync full article ids: %w", err)
 	}
@@ -382,6 +390,7 @@ func (s *StreamService) loadFullSyncArticleIDs(ctx context.Context, limit int, c
 }
 
 func (s *StreamService) loadDeltaSyncArticleIDs(ctx context.Context, since time.Time, limit int, changedClusterMemberIDs []int64) ([]int64, error) {
+	d := s.pool.Dialect()
 	rows, err := s.pool.Query(ctx, `
 		WITH changed_ids AS (
 			SELECT a.id
@@ -402,7 +411,7 @@ func (s *StreamService) loadDeltaSyncArticleIDs(ctx context.Context, since time.
 		SELECT DISTINCT id FROM (
 			SELECT id FROM changed_ids
 			UNION ALL
-			SELECT unnest($3::bigint[]) AS id
+			SELECT value AS id FROM `+d.ArrayElements(d.Cast("$3", "bigint[]"))+`
 		) combined`, since, limit, changedClusterMemberIDs)
 	if err != nil {
 		return nil, fmt.Errorf("sync delta article ids: %w", err)
@@ -424,8 +433,9 @@ func (s *StreamService) loadFullArticlesByIDs(ctx context.Context, ids []int64) 
 	if len(ids) == 0 {
 		return []model.Article{}, nil
 	}
+	d := s.pool.Dialect()
 	rows, err := s.pool.Query(ctx,
-		articleSelectSQL+"\nWHERE a.id = ANY($1::bigint[])\nORDER BY a.published_at DESC, a.id DESC",
+		articleSelectSQL+"\nWHERE "+d.InArray("a.id", d.Cast("$1", "bigint[]"))+"\nORDER BY a.published_at DESC, a.id DESC",
 		ids)
 	if err != nil {
 		return nil, fmt.Errorf("load sync articles: %w", err)

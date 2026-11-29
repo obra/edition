@@ -8,10 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
-
+	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/feeds"
 	"github.com/obra/edition/internal/model"
 )
@@ -19,7 +16,7 @@ import (
 // FeedService manages feed subscriptions, site feed discovery, OPML
 // portability, and server health reporting.
 type FeedService struct {
-	pool       *pgxpool.Pool
+	pool       db.DB
 	discoverer model.FeedDiscoverer
 	poller     model.FeedPollerTrigger
 	opml       model.OPMLCodec
@@ -27,7 +24,7 @@ type FeedService struct {
 
 // NewFeedService builds a FeedService. discoverer, poller, and opml may be
 // nil; operations that need a missing collaborator report ErrInvalidInput.
-func NewFeedService(pool *pgxpool.Pool, discoverer model.FeedDiscoverer, poller model.FeedPollerTrigger, opml model.OPMLCodec) *FeedService {
+func NewFeedService(pool db.DB, discoverer model.FeedDiscoverer, poller model.FeedPollerTrigger, opml model.OPMLCodec) *FeedService {
 	return &FeedService{
 		pool:       pool,
 		discoverer: discoverer,
@@ -50,7 +47,7 @@ const feedSelect = `
 	FROM feeds f
 	LEFT JOIN categories c ON c.id = f.category_id`
 
-// rowScanner is satisfied by both pgx.Row and pgx.Rows.
+// rowScanner is satisfied by both db.Row and db.Rows.
 type rowScanner interface {
 	Scan(dest ...any) error
 }
@@ -99,7 +96,7 @@ func (s *FeedService) ListFeeds(ctx context.Context) ([]model.Feed, error) {
 func (s *FeedService) feedByID(ctx context.Context, id int64) (*model.Feed, error) {
 	feed, err := scanFeed(s.pool.QueryRow(ctx, feedSelect+` WHERE f.id = $1`, id))
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, db.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("get feed %d: %w", id, err)
@@ -204,8 +201,8 @@ func (s *FeedService) UpdateFeed(ctx context.Context, id int64, patch FeedUpdate
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var currentURL string
-	if err := tx.QueryRow(ctx, `SELECT url FROM feeds WHERE id = $1 FOR UPDATE`, id).Scan(&currentURL); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+	if err := tx.QueryRow(ctx, `SELECT url FROM feeds WHERE id = $1 `+tx.Dialect().ForUpdate(), id).Scan(&currentURL); err != nil {
+		if errors.Is(err, db.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("lock feed %d: %w", id, err)
@@ -223,7 +220,7 @@ func (s *FeedService) UpdateFeed(ctx context.Context, id int64, patch FeedUpdate
 				WHERE lower(name) = lower($1)
 				ORDER BY id
 				LIMIT 1`, newCategoryName).Scan(&resolvedID)
-			if errors.Is(err, pgx.ErrNoRows) {
+			if errors.Is(err, db.ErrNoRows) {
 				err = tx.QueryRow(ctx, `
 					INSERT INTO categories (name)
 					VALUES ($1)
@@ -239,6 +236,7 @@ func (s *FeedService) UpdateFeed(ctx context.Context, id int64, patch FeedUpdate
 		}
 	}
 
+	d := tx.Dialect()
 	var updatedID int64
 	if err := tx.QueryRow(ctx, `
 		UPDATE feeds SET
@@ -249,7 +247,7 @@ func (s *FeedService) UpdateFeed(ctx context.Context, id int64, patch FeedUpdate
 			last_error = CASE WHEN $4 THEN '' ELSE last_error END,
 			error_count = CASE WHEN $4 THEN 0 ELSE error_count END,
 			next_poll_at = CASE WHEN $4 THEN now() ELSE next_poll_at END,
-			category_id = CASE WHEN $6::boolean THEN $7::bigint ELSE category_id END,
+			category_id = CASE WHEN `+d.Cast("$6", "boolean")+` THEN `+d.Cast("$7", "bigint")+` ELSE category_id END,
 			paused = CASE WHEN $8 THEN $9 ELSE paused END
 		WHERE id = $1
 		RETURNING id`,
@@ -258,7 +256,7 @@ func (s *FeedService) UpdateFeed(ctx context.Context, id int64, patch FeedUpdate
 		urlChanged, newURL,
 		categorySet, newCategoryID,
 		pausedSet, pausedValue).Scan(&updatedID); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, db.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, feedWriteError("update feed", err)
@@ -353,18 +351,15 @@ func (s *FeedService) GetHealth(ctx context.Context) (*model.HealthStatus, error
 	return status, nil
 }
 
-// feedWriteError maps Postgres constraint violations to the service
+// feedWriteError maps database constraint violations to the service
 // sentinels callers expect: a duplicate feed URL is a conflict, and an
 // unknown category id is invalid input.
 func feedWriteError(op string, err error) error {
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
-		switch pgErr.Code {
-		case "23505":
-			return ErrConflict
-		case "23503":
-			return ErrInvalidInput
-		}
+	switch {
+	case db.IsUniqueViolation(err):
+		return ErrConflict
+	case db.IsForeignKeyViolation(err):
+		return ErrInvalidInput
 	}
 	return fmt.Errorf("%s: %w", op, err)
 }

@@ -8,9 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/model"
 	"github.com/obra/edition/internal/service"
@@ -21,7 +18,7 @@ func testContext(t *testing.T) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 2*time.Minute)
 }
 
-func insertFeed(t *testing.T, ctx context.Context, pool *pgxpool.Pool, url string) int64 {
+func insertFeed(t *testing.T, ctx context.Context, pool db.DB, url string) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(ctx,
@@ -38,7 +35,7 @@ type articleSeed struct {
 	isRead      bool
 }
 
-func insertArticle(t *testing.T, ctx context.Context, pool *pgxpool.Pool, feedID int64, seed articleSeed) int64 {
+func insertArticle(t *testing.T, ctx context.Context, pool db.DB, feedID int64, seed articleSeed) int64 {
 	t.Helper()
 	var id int64
 	err := pool.QueryRow(ctx, `
@@ -61,7 +58,7 @@ type articleState struct {
 	stateUpdatedAt time.Time
 }
 
-func loadArticleState(t *testing.T, ctx context.Context, pool *pgxpool.Pool, articleID int64) articleState {
+func loadArticleState(t *testing.T, ctx context.Context, pool db.DB, articleID int64) articleState {
 	t.Helper()
 	var state articleState
 	if err := pool.QueryRow(ctx, `
@@ -73,7 +70,7 @@ func loadArticleState(t *testing.T, ctx context.Context, pool *pgxpool.Pool, art
 	return state
 }
 
-func insertCluster(t *testing.T, ctx context.Context, pool *pgxpool.Pool, memberIDs []int64) int64 {
+func insertCluster(t *testing.T, ctx context.Context, pool db.DB, memberIDs []int64) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(ctx, `
@@ -92,7 +89,7 @@ func insertCluster(t *testing.T, ctx context.Context, pool *pgxpool.Pool, member
 	return id
 }
 
-func insertTopic(t *testing.T, ctx context.Context, pool *pgxpool.Pool, slug string) int64 {
+func insertTopic(t *testing.T, ctx context.Context, pool db.DB, slug string) int64 {
 	t.Helper()
 	var id int64
 	if err := pool.QueryRow(ctx, `
@@ -103,7 +100,7 @@ func insertTopic(t *testing.T, ctx context.Context, pool *pgxpool.Pool, slug str
 	return id
 }
 
-func assignTopic(t *testing.T, ctx context.Context, pool *pgxpool.Pool, articleID, topicID int64) {
+func assignTopic(t *testing.T, ctx context.Context, pool db.DB, articleID, topicID int64) {
 	t.Helper()
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO article_topics (article_id, topic_id, confidence) VALUES ($1, $2, 0.9)`,
@@ -112,13 +109,13 @@ func assignTopic(t *testing.T, ctx context.Context, pool *pgxpool.Pool, articleI
 	}
 }
 
-func feedbackValue(t *testing.T, ctx context.Context, pool *pgxpool.Pool, targetType string, targetID int64) (int16, bool) {
+func feedbackValue(t *testing.T, ctx context.Context, pool db.DB, targetType string, targetID int64) (int16, bool) {
 	t.Helper()
 	var value int16
 	err := pool.QueryRow(ctx,
 		`SELECT value FROM feedback WHERE target_type = $1 AND target_id = $2`,
 		targetType, targetID).Scan(&value)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return 0, false
 	}
 	if err != nil {
@@ -143,7 +140,7 @@ func TestClusterReadUpdatesAllMembersAndStateUpdatedAt(t *testing.T) {
 	clusterID := insertCluster(t, ctx, pool, articleIDs)
 
 	if _, err := pool.Exec(ctx,
-		`UPDATE articles SET state_updated_at = now() - interval '1 hour' WHERE id = ANY($1)`,
+		`UPDATE articles SET state_updated_at = `+pool.Dialect().AddSeconds("now()", "-3600")+` WHERE `+pool.Dialect().InArray("id", "$1"),
 		articleIDs); err != nil {
 		t.Fatalf("age state_updated_at: %v", err)
 	}
@@ -381,7 +378,7 @@ func TestMarkStreamReadAllAndFeedScopes(t *testing.T) {
 }
 
 type recordingRanker struct {
-	pool         *pgxpool.Pool
+	pool         db.DB
 	dimArticleID int64
 	calls        int
 	failWith     error
@@ -626,7 +623,7 @@ func TestSetArticleReadAndSaved(t *testing.T) {
 		articleSeed{guid: "state-c", publishedAt: time.Now().UTC().Add(-time.Hour), isRead: false})
 
 	if _, err := pool.Exec(ctx,
-		`UPDATE articles SET state_updated_at = now() - interval '1 hour' WHERE id = $1`, firstID); err != nil {
+		`UPDATE articles SET state_updated_at = `+pool.Dialect().AddSeconds("now()", "-3600")+` WHERE id = $1`, firstID); err != nil {
 		t.Fatalf("age state_updated_at: %v", err)
 	}
 	before := loadArticleState(t, ctx, pool, firstID).stateUpdatedAt

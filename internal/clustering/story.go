@@ -10,8 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/feeds"
 	"github.com/obra/edition/internal/model"
 	"github.com/pgvector/pgvector-go"
@@ -38,7 +37,7 @@ type StoryConfig struct {
 
 // StoryClusterer attaches newly embedded articles to tight story clusters.
 type StoryClusterer struct {
-	pool     *pgxpool.Pool
+	pool     db.DB
 	decider  model.Decider
 	enqueuer model.JobEnqueuer
 	cfg      StoryConfig
@@ -46,7 +45,7 @@ type StoryClusterer struct {
 
 // NewStoryClusterer returns a clusterer with defaults applied to zero config
 // values.
-func NewStoryClusterer(pool *pgxpool.Pool, decider model.Decider, enqueuer model.JobEnqueuer, cfg StoryConfig) *StoryClusterer {
+func NewStoryClusterer(pool db.DB, decider model.Decider, enqueuer model.JobEnqueuer, cfg StoryConfig) *StoryClusterer {
 	if cfg.SimThreshold == 0 {
 		cfg.SimThreshold = storyDefaultSimThreshold
 	}
@@ -102,7 +101,7 @@ func (c *StoryClusterer) ClusterArticle(ctx context.Context, articleID int64) (i
 	if err == nil {
 		return existingClusterID, nil
 	}
-	if !errors.Is(err, pgx.ErrNoRows) {
+	if !errors.Is(err, db.ErrNoRows) {
 		return 0, fmt.Errorf("look up cluster for article %d: %w", articleID, err)
 	}
 
@@ -195,7 +194,7 @@ func (c *StoryClusterer) loadArticle(ctx context.Context, articleID int64) (stor
 		&article.extractedText,
 		&article.publishedAt,
 	)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return article, fmt.Errorf("article %d not found", articleID)
 	}
 	if err != nil {
@@ -204,7 +203,7 @@ func (c *StoryClusterer) loadArticle(ctx context.Context, articleID int64) (stor
 
 	var (
 		dims int
-		vec  pgvector.Vector
+		vec  db.Vector
 	)
 	if c.cfg.EmbedModel != "" {
 		article.embeddingModel = c.cfg.EmbedModel
@@ -221,7 +220,7 @@ func (c *StoryClusterer) loadArticle(ctx context.Context, articleID int64) (stor
 			ORDER BY created_at DESC
 			LIMIT 1`, articleID).Scan(&article.embeddingModel, &dims, &vec)
 	}
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, db.ErrNoRows) {
 		return article, fmt.Errorf("article %d has no embedding for model %q", articleID, article.embeddingModel)
 	}
 	if err != nil {
@@ -238,12 +237,16 @@ func (c *StoryClusterer) linkCandidates(ctx context.Context, article storyEmbedd
 	if canonical == "" && len(linked) == 0 {
 		return nil, nil
 	}
+	// An empty $5 matches nothing, so the linked-URL branch needs no
+	// cardinality guard. $8 is the canonical URL as a one-element array for
+	// the linked_urls containment test.
+	d := c.pool.Dialect()
 	rows, err := c.pool.Query(ctx, `
 		SELECT a.id, a.title, a.published_at, a.url, a.feed_id,
 			COALESCE(a.content_text, ''), COALESCE(a.extracted_text, ''),
 			COALESCE(f.url, ''),
 			COALESCE(sc.headline, ''), COALESCE(sca.cluster_id, 0),
-			COALESCE(e.embedding::text, '')
+			e.embedding
 		FROM articles a
 		JOIN feeds f ON f.id = a.feed_id
 		LEFT JOIN story_cluster_articles sca ON sca.article_id = a.id
@@ -253,13 +256,14 @@ func (c *StoryClusterer) linkCandidates(ctx context.Context, article storyEmbedd
 		WHERE a.id <> $1
 			AND a.published_at >= $2 AND a.published_at <= $3
 			AND (
-				($4 <> '' AND (a.canonical_url = $4 OR a.linked_urls @> ARRAY[$4::text]))
-				OR (cardinality($5::text[]) > 0 AND (a.canonical_url = ANY($5::text[]) OR a.linked_urls && $5::text[]))
+				($4 <> '' AND (a.canonical_url = $4 OR `+d.ArrayOverlaps("a.linked_urls", "$8")+`))
+				OR `+d.InArray("a.canonical_url", "$5")+`
+				OR `+d.ArrayOverlaps("a.linked_urls", "$5")+`
 			)
 		ORDER BY a.published_at DESC, a.id ASC
 		LIMIT 6`,
 		article.id, windowStart, windowEnd, canonical, linked,
-		article.embeddingModel, article.dims)
+		article.embeddingModel, article.dims, []string{canonical})
 	if err != nil {
 		return nil, fmt.Errorf("load link candidates for article %d: %w", article.id, err)
 	}
@@ -278,12 +282,12 @@ func (c *StoryClusterer) linkCandidates(ctx context.Context, article storyEmbedd
 			feedURL       string
 			headline      string
 			clusterID     int64
-			embeddingText string
+			embedding     db.Vector
 		)
 		if err := rows.Scan(
 			&articleID, &title, &publishedAt, &articleURL, &feedID,
 			&contentText, &extractedText, &feedURL, &headline, &clusterID,
-			&embeddingText,
+			&embedding,
 		); err != nil {
 			return nil, fmt.Errorf("scan link candidate for article %d: %w", article.id, err)
 		}
@@ -293,7 +297,7 @@ func (c *StoryClusterer) linkCandidates(ctx context.Context, article storyEmbedd
 			feedURL:     feedURL,
 			feedID:      feedID,
 			publishedAt: publishedAt,
-			vector:      storyParseVector(embeddingText),
+			vector:      embedding.Slice(),
 		}
 		if clusterID != 0 {
 			candidate.kind = "cluster"
@@ -314,14 +318,11 @@ func (c *StoryClusterer) linkCandidates(ctx context.Context, article storyEmbedd
 }
 
 func (c *StoryClusterer) vectorClusterCandidates(ctx context.Context, article storyEmbeddedArticle, windowStart, windowEnd time.Time) ([]storyCandidate, error) {
-	expr, param := storyVectorComparison("sc.centroid", article.dims, article.vector)
-	query := fmt.Sprintf(`
-		SELECT sc.id, sc.headline,
-			COALESCE(a.title, ''), COALESCE(a.url, ''),
-			COALESCE(a.feed_id, 0), COALESCE(a.published_at, sc.last_published_at),
-			COALESCE(a.content_text, ''), COALESCE(a.extracted_text, ''),
-			COALESCE(f.url, '')
-		FROM story_clusters sc
+	d := c.pool.Dialect()
+	distance, param := storyVectorDistance(d, "sc.centroid", article.dims, article.vector, "$1")
+	// latestMember joins each cluster's newest article as a. SQLite has no
+	// LATERAL, so it joins on a correlated subquery for that article's id.
+	latestMember := `
 		LEFT JOIN LATERAL (
 			SELECT m.id, m.title, m.url, m.feed_id, m.published_at,
 				m.content_text, m.extracted_text
@@ -330,15 +331,33 @@ func (c *StoryClusterer) vectorClusterCandidates(ctx context.Context, article st
 			WHERE sca.cluster_id = sc.id
 			ORDER BY m.published_at DESC, m.id DESC
 			LIMIT 1
-		) a ON true
+		) a ON true`
+	if d == db.SQLite {
+		latestMember = `
+		LEFT JOIN articles a ON a.id = (
+			SELECT m.id
+			FROM story_cluster_articles sca
+			JOIN articles m ON m.id = sca.article_id
+			WHERE sca.cluster_id = sc.id
+			ORDER BY m.published_at DESC, m.id DESC
+			LIMIT 1
+		)`
+	}
+	query := fmt.Sprintf(`
+		SELECT sc.id, sc.headline,
+			COALESCE(a.title, ''), COALESCE(a.url, ''),
+			COALESCE(a.feed_id, 0), COALESCE(a.published_at, sc.last_published_at),
+			COALESCE(a.content_text, ''), COALESCE(a.extracted_text, ''),
+			COALESCE(f.url, '')
+		FROM story_clusters sc%s
 		LEFT JOIN feeds f ON f.id = a.feed_id
 		WHERE sc.embedding_model = $2
 			AND sc.centroid_dims = $3
 			AND sc.centroid IS NOT NULL
 			AND sc.last_published_at >= $4 AND sc.last_published_at <= $5
-			AND 1 - (%s <=> $1) >= $6
-		ORDER BY %s <=> $1
-		LIMIT %d`, expr, expr, storyVectorLimit)
+			AND 1 - %s >= $6
+		ORDER BY %s
+		LIMIT %d`, latestMember, distance, distance, storyVectorLimit)
 
 	rows, err := c.pool.Query(ctx, query, param, article.embeddingModel, article.dims,
 		windowStart, windowEnd, float64(c.cfg.SimThreshold))
@@ -387,12 +406,12 @@ func (c *StoryClusterer) vectorClusterCandidates(ctx context.Context, article st
 }
 
 func (c *StoryClusterer) vectorArticleCandidates(ctx context.Context, article storyEmbeddedArticle, windowStart, windowEnd time.Time) ([]storyCandidate, error) {
-	expr, param := storyVectorComparison("e.embedding", article.dims, article.vector)
+	distance, param := storyVectorDistance(c.pool.Dialect(), "e.embedding", article.dims, article.vector, "$1")
 	query := fmt.Sprintf(`
 		SELECT a.id, a.title, a.url, a.feed_id, a.published_at,
 			COALESCE(a.content_text, ''), COALESCE(a.extracted_text, ''),
 			COALESCE(f.url, ''),
-			COALESCE(e.embedding::text, '')
+			e.embedding
 		FROM article_embeddings e
 		JOIN articles a ON a.id = e.article_id
 		JOIN feeds f ON f.id = a.feed_id
@@ -402,9 +421,9 @@ func (c *StoryClusterer) vectorArticleCandidates(ctx context.Context, article st
 			AND NOT EXISTS (
 				SELECT 1 FROM story_cluster_articles sca WHERE sca.article_id = a.id
 			)
-			AND 1 - (%s <=> $1) >= $7
-		ORDER BY %s <=> $1
-		LIMIT %d`, expr, expr, storyVectorLimit)
+			AND 1 - %s >= $7
+		ORDER BY %s
+		LIMIT %d`, distance, distance, storyVectorLimit)
 
 	rows, err := c.pool.Query(ctx, query, param, article.embeddingModel, article.dims,
 		article.id, windowStart, windowEnd, float64(c.cfg.SimThreshold))
@@ -424,11 +443,11 @@ func (c *StoryClusterer) vectorArticleCandidates(ctx context.Context, article st
 			contentText   string
 			extractedText string
 			feedURL       string
-			embeddingText string
+			embedding     db.Vector
 		)
 		if err := rows.Scan(
 			&articleID, &title, &articleURL, &feedID, &publishedAt,
-			&contentText, &extractedText, &feedURL, &embeddingText,
+			&contentText, &extractedText, &feedURL, &embedding,
 		); err != nil {
 			return nil, fmt.Errorf("scan vector article candidate for article %d: %w", article.id, err)
 		}
@@ -441,7 +460,7 @@ func (c *StoryClusterer) vectorArticleCandidates(ctx context.Context, article st
 			feedURL:     feedURL,
 			feedID:      feedID,
 			publishedAt: publishedAt,
-			vector:      storyParseVector(embeddingText),
+			vector:      embedding.Slice(),
 		})
 	}
 	if err := rows.Err(); err != nil {
@@ -577,14 +596,15 @@ func (c *StoryClusterer) attachToCluster(ctx context.Context, candidate storyCan
 	var (
 		articleCount         int
 		overviewArticleCount int
-		centroidText         string
+		centroid             db.Vector
 	)
 	err = tx.QueryRow(ctx, `
-		SELECT article_count, overview_article_count, COALESCE(centroid::text, '')
+		SELECT article_count, overview_article_count, centroid
 		FROM story_clusters
 		WHERE id = $1
-		FOR UPDATE`, candidate.id).Scan(&articleCount, &overviewArticleCount, &centroidText)
-	if errors.Is(err, pgx.ErrNoRows) {
+		`+tx.Dialect().ForUpdate(), candidate.id).Scan(&articleCount, &overviewArticleCount,
+		&centroid)
+	if errors.Is(err, db.ErrNoRows) {
 		return 0, 0, 0, fmt.Errorf("cluster %d no longer exists", candidate.id)
 	}
 	if err != nil {
@@ -598,13 +618,13 @@ func (c *StoryClusterer) attachToCluster(ctx context.Context, candidate storyCan
 		return 0, 0, 0, fmt.Errorf("attach article %d to cluster %d: %w", article.id, candidate.id, err)
 	}
 
-	newCentroid := storyMergedCentroid(storyParseVector(centroidText), articleCount, article.vector)
+	newCentroid := storyMergedCentroid(centroid.Slice(), articleCount, article.vector)
 	var (
 		updatedCount    int
 		updatedOverview int
 	)
 	err = tx.QueryRow(ctx, `
-		UPDATE story_clusters sc
+		UPDATE story_clusters AS sc
 		SET article_count = sc.article_count + 1,
 			distinct_feed_count = (
 				SELECT count(DISTINCT a.feed_id)
@@ -690,16 +710,23 @@ func (c *StoryClusterer) createCluster(ctx context.Context, candidate storyCandi
 	return clusterID, 2, 0, nil
 }
 
-func storyVectorComparison(column string, dims int, vec []float32) (string, any) {
+// storyVectorDistance returns the cosine distance between column and the
+// vector parameter param, and the argument to bind to param. On Postgres the
+// column is cast to match the per-dimension HNSW expression indexes, so
+// ORDER BY distance can use them. SQLite has no ANN index and scans.
+func storyVectorDistance(d db.Dialect, column string, dims int, vec []float32, param string) (string, any) {
+	if d == db.SQLite {
+		return d.CosineDistance(column, param), db.NewVector(vec)
+	}
 	switch dims {
 	case 768:
-		return column + "::vector(768)", pgvector.NewVector(vec)
+		return d.CosineDistance(column+"::vector(768)", param), db.NewVector(vec)
 	case 1024:
-		return column + "::vector(1024)", pgvector.NewVector(vec)
+		return d.CosineDistance(column+"::vector(1024)", param), db.NewVector(vec)
 	case 3584:
-		return column + "::halfvec(3584)", pgvector.NewHalfVector(vec)
+		return d.CosineDistance(column+"::halfvec(3584)", param), pgvector.NewHalfVector(vec)
 	default:
-		return column, pgvector.NewVector(vec)
+		return d.CosineDistance(column, param), db.NewVector(vec)
 	}
 }
 
@@ -707,19 +734,7 @@ func storyVectorParam(vec []float32) any {
 	if len(vec) == 0 {
 		return nil
 	}
-	return pgvector.NewVector(vec)
-}
-
-func storyParseVector(text string) []float32 {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return nil
-	}
-	var vec pgvector.Vector
-	if err := vec.Parse(text); err != nil {
-		return nil
-	}
-	return vec.Slice()
+	return db.NewVector(vec)
 }
 
 func storyPairCentroid(first, second []float32) []float32 {

@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,8 +12,21 @@ import (
 	"testing"
 	"time"
 
+	"modernc.org/sqlite"
+
 	"github.com/obra/edition/internal/db"
 )
+
+// jobUpdateCount counts UPDATEs on jobs for the SQLite transient-failure
+// trigger. It lives in Go so a rolled-back transaction cannot undo it.
+var jobUpdateCount atomic.Int64
+
+func init() {
+	sqlite.MustRegisterScalarFunction("edition_test_count_job_update", 0,
+		func(*sqlite.FunctionContext, []driver.Value) (driver.Value, error) {
+			return jobUpdateCount.Add(1), nil
+		})
+}
 
 // queueTestPayload is a simple JSON payload used to prove round-tripping and
 // to label jobs so handlers can identify which row they ran.
@@ -363,7 +377,7 @@ func TestRetryBackoffAndDeadLetter(t *testing.T) {
 
 		if attempt <= 2 {
 			var delay float64
-			if err := pool.QueryRow(ctx, `SELECT EXTRACT(EPOCH FROM (run_after - now())) FROM jobs WHERE id = $1`, id).Scan(&delay); err != nil {
+			if err := pool.QueryRow(ctx, `SELECT `+pool.Dialect().EpochSeconds("run_after")+` - `+pool.Dialect().EpochSeconds("now()")+` FROM jobs WHERE id = $1`, id).Scan(&delay); err != nil {
 				t.Fatalf("read backoff delay after attempt %d: %v", attempt, err)
 			}
 			if attempt == 1 && (delay < 0.5 || delay > 1.5) {
@@ -515,7 +529,7 @@ func TestRecoverStaleRunningResetsStrandedJobs(t *testing.T) {
 		mustEnqueue(t, q, ctx, KindHydrate, "recover-"+label, queueTestPayload{Label: label})
 	}
 	if _, err := pool.Exec(ctx, `
-		UPDATE jobs SET status = 'running', run_after = now() + interval '1 hour'
+		UPDATE jobs SET status = 'running', run_after = `+pool.Dialect().AddSeconds("now()", "3600")+`
 		WHERE dedupe_key = 'recover-stranded'`); err != nil {
 		t.Fatalf("mark job running: %v", err)
 	}
@@ -576,8 +590,9 @@ func TestRunRecoversAfterTransientInfrastructureError(t *testing.T) {
 	}
 
 	// Fail exactly one UPDATE on jobs, the mark-running step of the first
-	// claim, then allow every later write. A sequence survives the aborted
-	// transaction, unlike a table row.
+	// claim, then allow every later write. The counter must survive the
+	// aborted transaction, unlike a table row: Postgres uses a sequence, and
+	// SQLite calls a Go function that counts in memory.
 	statements := []string{
 		`CREATE SEQUENCE fail_once_seq`,
 		`CREATE FUNCTION fail_once_jobs_update() RETURNS trigger AS $$
@@ -590,6 +605,14 @@ func TestRunRecoversAfterTransientInfrastructureError(t *testing.T) {
 		$$ LANGUAGE plpgsql`,
 		`CREATE TRIGGER fail_once_jobs_update BEFORE UPDATE ON jobs
 		 FOR EACH ROW EXECUTE FUNCTION fail_once_jobs_update()`,
+	}
+	if pool.Dialect() == db.SQLite {
+		jobUpdateCount.Store(0)
+		statements = []string{
+			`CREATE TRIGGER fail_once_jobs_update BEFORE UPDATE ON jobs
+			 WHEN edition_test_count_job_update() = 1
+			 BEGIN SELECT RAISE(ABORT, 'simulated transient database failure'); END`,
+		}
 	}
 	for _, statement := range statements {
 		if _, err := pool.Exec(ctx, statement); err != nil {

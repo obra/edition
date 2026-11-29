@@ -12,9 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/pgvector/pgvector-go"
-
 	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/model"
 )
@@ -73,7 +70,7 @@ var (
 	_ model.TextGenerator = (*topicStubLLM)(nil)
 )
 
-func topicSeedFeed(t *testing.T, pool *pgxpool.Pool) int64 {
+func topicSeedFeed(t *testing.T, pool db.DB) int64 {
 	t.Helper()
 	ctx := context.Background()
 	var id int64
@@ -86,7 +83,7 @@ func topicSeedFeed(t *testing.T, pool *pgxpool.Pool) int64 {
 	return id
 }
 
-func topicSeedArticle(t *testing.T, pool *pgxpool.Pool, feedID int64, index int, title, contentText, extractedText string, publishedAt time.Time) int64 {
+func topicSeedArticle(t *testing.T, pool db.DB, feedID int64, index int, title, contentText, extractedText string, publishedAt time.Time) int64 {
 	t.Helper()
 	ctx := context.Background()
 	var id int64
@@ -103,19 +100,19 @@ func topicSeedArticle(t *testing.T, pool *pgxpool.Pool, feedID int64, index int,
 	return id
 }
 
-func topicSeedEmbedding(t *testing.T, pool *pgxpool.Pool, articleID int64, modelName string, vec []float32) {
+func topicSeedEmbedding(t *testing.T, pool db.DB, articleID int64, modelName string, vec []float32) {
 	t.Helper()
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO article_embeddings (article_id, model, dims, embedding)
-		 VALUES ($1, $2, $3, $4::vector)`,
-		articleID, modelName, len(vec), pgvector.NewVector(vec).String(),
+		 VALUES ($1, $2, $3, $4)`,
+		articleID, modelName, len(vec), db.NewVector(vec),
 	); err != nil {
 		t.Fatalf("seed embedding for article %d: %v", articleID, err)
 	}
 }
 
-func topicSeedTopic(t *testing.T, pool *pgxpool.Pool, slug, name, description, status string) int64 {
+func topicSeedTopic(t *testing.T, pool db.DB, slug, name, description, status string) int64 {
 	t.Helper()
 	ctx := context.Background()
 	var id int64
@@ -129,14 +126,14 @@ func topicSeedTopic(t *testing.T, pool *pgxpool.Pool, slug, name, description, s
 	return id
 }
 
-func topicSetTopicCentroid(t *testing.T, pool *pgxpool.Pool, topicID int64, modelName string, vec []float32) {
+func topicSetTopicCentroid(t *testing.T, pool db.DB, topicID int64, modelName string, vec []float32) {
 	t.Helper()
 	ctx := context.Background()
 	if _, err := pool.Exec(ctx,
 		`UPDATE topics
-		 SET embedding_model = $2, centroid_dims = $3, centroid = $4::vector
+		 SET embedding_model = $2, centroid_dims = $3, centroid = $4
 		 WHERE id = $1`,
-		topicID, modelName, len(vec), pgvector.NewVector(vec).String(),
+		topicID, modelName, len(vec), db.NewVector(vec),
 	); err != nil {
 		t.Fatalf("set centroid for topic %d: %v", topicID, err)
 	}
@@ -148,15 +145,6 @@ func topicTestNorm(vec []float32) float64 {
 		sum += float64(x) * float64(x)
 	}
 	return math.Sqrt(sum)
-}
-
-func topicTestParseVector(t *testing.T, raw string) []float32 {
-	t.Helper()
-	var vec pgvector.Vector
-	if err := vec.Parse(raw); err != nil {
-		t.Fatalf("parse vector %q: %v", raw, err)
-	}
-	return vec.Slice()
 }
 
 func topicTestRequireUnitNorm(t *testing.T, name string, vec []float32) {
@@ -330,20 +318,21 @@ func TestDiscoverTopicsPreservesExistingSlugsAndArchivesDead(t *testing.T) {
 	}
 
 	var (
-		gotID           int64
-		gotSlug         string
-		gotName         string
-		gotDescription  string
-		gotStatus       string
-		gotDims         int
-		gotModel        string
-		gotCentroidText string
+		gotID          int64
+		gotSlug        string
+		gotName        string
+		gotDescription string
+		gotStatus      string
+		gotDims        int
+		gotModel       string
+		gotCentroid    db.Vector
 	)
 	if err := pool.QueryRow(ctx,
 		`SELECT id, slug, name, description, status,
-		        coalesce(centroid_dims, -1), coalesce(embedding_model, ''), coalesce(centroid::text, '')
+		        coalesce(centroid_dims, -1), coalesce(embedding_model, ''), centroid
 		 FROM topics WHERE slug = 'ai-agents'`,
-	).Scan(&gotID, &gotSlug, &gotName, &gotDescription, &gotStatus, &gotDims, &gotModel, &gotCentroidText); err != nil {
+	).Scan(&gotID, &gotSlug, &gotName, &gotDescription, &gotStatus, &gotDims, &gotModel,
+		&gotCentroid); err != nil {
 		t.Fatalf("load ai-agents: %v", err)
 	}
 	if gotID != aiAgentsID {
@@ -358,10 +347,10 @@ func TestDiscoverTopicsPreservesExistingSlugsAndArchivesDead(t *testing.T) {
 	if gotDims != topicTestDims || gotModel != topicTestModel {
 		t.Fatalf("ai-agents centroid metadata = (%d, %q), want (%d, %q)", gotDims, gotModel, topicTestDims, topicTestModel)
 	}
-	if gotCentroidText == "" {
+	aiCentroid := gotCentroid.Slice()
+	if len(aiCentroid) == 0 {
 		t.Fatalf("ai-agents centroid is NULL")
 	}
-	aiCentroid := topicTestParseVector(t, gotCentroidText)
 	topicTestRequireUnitNorm(t, "ai-agents centroid", aiCentroid)
 	axis0 := make([]float32, topicTestDims)
 	axis0[0] = 1
@@ -371,9 +360,10 @@ func TestDiscoverTopicsPreservesExistingSlugsAndArchivesDead(t *testing.T) {
 
 	if err := pool.QueryRow(ctx,
 		`SELECT id, slug, name, description, status,
-		        coalesce(centroid_dims, -1), coalesce(embedding_model, ''), coalesce(centroid::text, '')
+		        coalesce(centroid_dims, -1), coalesce(embedding_model, ''), centroid
 		 FROM topics WHERE slug = 'photography-gear'`,
-	).Scan(&gotID, &gotSlug, &gotName, &gotDescription, &gotStatus, &gotDims, &gotModel, &gotCentroidText); err != nil {
+	).Scan(&gotID, &gotSlug, &gotName, &gotDescription, &gotStatus, &gotDims, &gotModel,
+		&gotCentroid); err != nil {
 		t.Fatalf("load photography-gear: %v", err)
 	}
 	if gotStatus != "active" {
@@ -382,10 +372,10 @@ func TestDiscoverTopicsPreservesExistingSlugsAndArchivesDead(t *testing.T) {
 	if gotDims != topicTestDims || gotModel != topicTestModel {
 		t.Fatalf("photography-gear centroid metadata = (%d, %q), want (%d, %q)", gotDims, gotModel, topicTestDims, topicTestModel)
 	}
-	if gotCentroidText == "" {
+	photoCentroid := gotCentroid.Slice()
+	if len(photoCentroid) == 0 {
 		t.Fatalf("photography-gear centroid is NULL")
 	}
-	photoCentroid := topicTestParseVector(t, gotCentroidText)
 	topicTestRequireUnitNorm(t, "photography-gear centroid", photoCentroid)
 	axis1 := make([]float32, topicTestDims)
 	axis1[1] = 1

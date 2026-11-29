@@ -11,8 +11,6 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/obra/edition/internal/db"
 )
 
@@ -143,7 +141,7 @@ type articleRecord struct {
 	SavedAt      sql.NullTime
 }
 
-func readArticle(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id int64) articleRecord {
+func readArticle(t *testing.T, ctx context.Context, pool db.DB, id int64) articleRecord {
 	t.Helper()
 
 	var article articleRecord
@@ -162,7 +160,7 @@ func readArticle(t *testing.T, ctx context.Context, pool *pgxpool.Pool, id int64
 	return article
 }
 
-func countArticles(t *testing.T, ctx context.Context, pool *pgxpool.Pool) int {
+func countArticles(t *testing.T, ctx context.Context, pool db.DB) int {
 	t.Helper()
 
 	var count int
@@ -172,7 +170,7 @@ func countArticles(t *testing.T, ctx context.Context, pool *pgxpool.Pool) int {
 	return count
 }
 
-func articleIDsByFreshRSSID(t *testing.T, ctx context.Context, pool *pgxpool.Pool) map[int64]int64 {
+func articleIDsByFreshRSSID(t *testing.T, ctx context.Context, pool db.DB) map[int64]int64 {
 	t.Helper()
 
 	rows, err := pool.Query(ctx, `SELECT freshrss_id, id FROM articles WHERE freshrss_id IS NOT NULL`)
@@ -372,13 +370,58 @@ func TestStageRowRejectsUnsafeArticleURLs(t *testing.T) {
 		date:   sql.NullInt64{Int64: time.Now().Unix(), Valid: true},
 		feedID: sql.NullInt64{Int64: 1, Valid: true},
 	}
-	row := stageRow(entry, 1, "https://example.com/feed.xml")
+	row := articleInsertRow(entry, 1, "https://example.com/feed.xml")
 	entryURL := row[2].(string)
 	if entryURL != "https://example.com/feed.xml" {
-		t.Errorf("staged url = %q, want the http feed URL fallback", entryURL)
+		t.Errorf("inserted url = %q, want the http feed URL fallback", entryURL)
 	}
 	canonicalURL := row[3].(string)
 	if canonicalURL == "" || !strings.HasPrefix(canonicalURL, "https://") {
-		t.Errorf("staged canonical_url = %q, want the canonical feed URL", canonicalURL)
+		t.Errorf("inserted canonical_url = %q, want the canonical feed URL", canonicalURL)
+	}
+}
+
+func TestImportFreshRSSInsertsBatchesLargerThanOneChunk(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	fixture := newFreshRSSFixture(t)
+	// Two full insert chunks plus one more row land in one default-size batch.
+	bulk := 2*articleInsertChunkRows + 1
+	writer, err := sql.Open("sqlite", fixture.path)
+	if err != nil {
+		t.Fatalf("reopen freshrss fixture: %v", err)
+	}
+	if _, err := writer.Exec(`
+		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+		INSERT INTO entry (id, guid, title, content, link, date, lastSeen, id_feed)
+		SELECT 1000 + i, 'bulk-' || i, 'Bulk ' || i, '<p>bulk</p>',
+			'https://example.com/bulk/' || i, 1420070400, 1420070400, 10
+		FROM n`, bulk); err != nil {
+		t.Fatalf("seed bulk freshrss entries: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close freshrss fixture: %v", err)
+	}
+
+	pool := db.NewTestPool(t)
+	opts := FreshRSSOptions{DBPath: fixture.path}
+	stats, err := ImportFreshRSS(ctx, pool, nil, opts)
+	if err != nil {
+		t.Fatalf("ImportFreshRSS: %v", err)
+	}
+	if want := 4 + bulk; stats.EntriesRead != want || stats.EntriesInserted != want {
+		t.Fatalf("stats = %+v, want %d entries read and inserted", stats, want)
+	}
+	if got := countArticles(t, ctx, pool); got != 4+bulk {
+		t.Fatalf("article count = %d, want %d", got, 4+bulk)
+	}
+
+	again, err := ImportFreshRSS(ctx, pool, nil, opts)
+	if err != nil {
+		t.Fatalf("second ImportFreshRSS: %v", err)
+	}
+	if again.EntriesInserted != 0 {
+		t.Errorf("second import inserted %d entries, want 0", again.EntriesInserted)
 	}
 }
