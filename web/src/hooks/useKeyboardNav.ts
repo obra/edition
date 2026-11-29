@@ -57,6 +57,8 @@ export interface KeyboardNavOptions {
   onOpenQuickSwitcher: () => void
   onFocusSearch: () => void
   onToggleShortcuts: () => void
+  /** Shift+D: cycle System -> Light -> Dark. */
+  onCycleTheme?: () => void
   onEscape: () => void
   navLock?: MutableRefObject<boolean>
   scroll?: ScrollAdapter
@@ -258,6 +260,11 @@ export function useKeyboardNav(options: KeyboardNavOptions): void {
 
       if (event.key === 'A' || (event.key === 'a' && event.shiftKey)) {
         opts.onMarkAllRead()
+        return
+      }
+
+      if (event.key === 'D' || (event.key === 'd' && event.shiftKey)) {
+        opts.onCycleTheme?.()
         return
       }
 

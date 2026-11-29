@@ -58,7 +58,7 @@ export function LoginScreen({ onLogin, error }: LoginScreenProps): JSX.Element {
         <button
           type="submit"
           disabled={pending}
-          className="mt-5 w-full rounded-lg bg-cobalt px-3 py-2 text-sm font-medium text-white transition-colors duration-150 hover:bg-cobalt-hover disabled:cursor-not-allowed disabled:opacity-60"
+          className="mt-5 w-full rounded-lg bg-cobalt-fill px-3 py-2 text-sm font-medium text-white transition-colors duration-150 hover:bg-cobalt-fill-hover disabled:cursor-not-allowed disabled:opacity-60"
         >
           Sign in
         </button>

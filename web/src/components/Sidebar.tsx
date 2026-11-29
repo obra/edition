@@ -17,6 +17,7 @@ import {
   IconRefresh,
   IconSearch,
 } from './Icons'
+import { ThemeToggle } from './ThemeToggle'
 
 export interface SidebarProps {
   sidebar: SidebarData | null
@@ -85,7 +86,7 @@ function groupFeeds(feeds: SidebarFeed[], categories: Category[]): FeedGroup[] {
 const rowBase =
   'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-sm transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cobalt'
 const rowSelected =
-  'bg-canvas font-medium text-ink shadow-[0_1px_2px_rgba(17,19,24,0.06)] ring-1 ring-border/80'
+  'bg-canvas font-medium text-ink shadow-[0_1px_2px_rgba(17,19,24,0.06)] ring-1 ring-border/80 dark:bg-raised'
 const rowIdle = 'text-prose hover:bg-surface-hover hover:text-ink'
 
 const feedbackBase =
@@ -141,7 +142,7 @@ export function Sidebar({
         <button
           type="button"
           aria-label="Close sidebar"
-          className="fixed inset-0 z-30 bg-ink/30 backdrop-blur-[1px] md:hidden"
+          className="fixed inset-0 z-30 bg-ink/30 dark:bg-black/50 backdrop-blur-[1px] md:hidden"
           onClick={onCloseMobile}
         />
       ) : null}
@@ -273,7 +274,7 @@ export function Sidebar({
                         }}
                         className={`${feedbackBase} ${
                           topic.feedback_value === -1
-                            ? 'bg-red-50 text-crimson'
+                            ? 'bg-red-50 dark:bg-crimson/12 text-crimson'
                             : feedbackIdle
                         }`}
                       >
@@ -417,10 +418,11 @@ export function Sidebar({
               </button>
             </div>
           ) : null}
+          <ThemeToggle />
           <button
             type="button"
             onClick={onAddFeed}
-            className="flex w-full items-center justify-center rounded-lg border border-border bg-canvas px-3 py-2 text-[13px] font-medium text-prose shadow-[0_1px_2px_rgba(17,19,24,0.04)] transition-colors duration-150 hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cobalt"
+            className="flex w-full items-center justify-center rounded-lg border border-border bg-canvas px-3 py-2 text-[13px] font-medium text-prose shadow-[0_1px_2px_rgba(17,19,24,0.04)] transition-colors duration-150 hover:bg-surface-hover dark:bg-raised dark:hover:bg-border hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cobalt"
           >
             Manage feeds
           </button>

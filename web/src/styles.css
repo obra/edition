@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* `dark:` follows the resolved theme on <html data-theme>, not the media query,
+   so the in-app System / Light / Dark choice wins. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 @theme {
   --color-canvas: #ffffff;
   --color-surface: #f6f7f9;
@@ -15,6 +19,13 @@
   --color-cobalt: #1d4ed8;
   --color-cobalt-hover: #1e40af;
   --color-cobalt-soft: #eef3ff;
+  /* Solid fills under white text. Same as cobalt/crimson in light; dark mode
+     lightens the text roles, which would no longer hold white text at AA. */
+  --color-cobalt-fill: #1d4ed8;
+  --color-cobalt-fill-hover: #1e40af;
+  --color-crimson-fill: #c2272d;
+  /* Selected pills and toasts that sit above a surface. */
+  --color-raised: #ffffff;
   --color-amber-save: #b45309;
   --color-crimson: #c2272d;
 
@@ -23,6 +34,45 @@
     "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-serif:
     "Newsreader", Georgia, Cambria, "Times New Roman", Times, serif;
+}
+
+/* Dark palette. Cool neutrals matching the light theme's blue-grey ink, with
+   text tokens checked for WCAG AA (>= 4.5:1) on canvas, surface and raised. */
+[data-theme="dark"] {
+  --color-canvas: #121418;
+  --color-surface: #1a1d23;
+  --color-surface-hover: #232730;
+  --color-surface-read: #16181c;
+  --color-sidebar: #1a1d23;
+  --color-border: #2c313a;
+  --color-border-subtle: #22262d;
+  --color-ink: #e9ebef;
+  --color-prose: #d0d4db;
+  --color-muted: #a7adb9;
+  --color-subtle: #8d94a2;
+  --color-cobalt: #7fa3ff;
+  --color-cobalt-hover: #a8c0ff;
+  --color-cobalt-soft: #1a2440;
+  --color-cobalt-fill: #3a68e0;
+  --color-cobalt-fill-hover: #2f5bd0;
+  --color-crimson-fill: #c2272d;
+  --color-raised: #272b34;
+  --color-amber-save: #f2b35a;
+  --color-crimson: #ff7f86;
+
+  /* The feed manager uses Tailwind's zinc scale directly; flip it onto the
+     dark neutrals so 50 stays "quietest surface" and 900 stays "strongest text". */
+  --color-zinc-50: #1a1d23;
+  --color-zinc-100: #22262d;
+  --color-zinc-200: #2c313a;
+  --color-zinc-300: #3a404b;
+  --color-zinc-400: #737b89;
+  --color-zinc-500: #8d94a2;
+  --color-zinc-600: #a7adb9;
+  --color-zinc-700: #c3c8d0;
+  --color-zinc-800: #d0d4db;
+  --color-zinc-900: #e9ebef;
+  --color-zinc-950: #f4f5f7;
 }
 
 :root {
@@ -400,6 +450,37 @@ body {
 [data-read='true'] .edition-prose img {
   filter: grayscale(1);
   opacity: 0.65;
+}
+
+/* Feed HTML sometimes hard-codes colours meant for a white page (inline
+   style, <font color>, bgcolor). In dark mode let the theme win so text
+   never ends up dark-on-dark. */
+[data-theme="dark"] .edition-prose [style*="color"]:not(a),
+[data-theme="dark"] .edition-prose font[color] {
+  color: inherit !important;
+}
+
+[data-theme="dark"] .edition-prose a[style*="color"] {
+  color: var(--color-cobalt) !important;
+}
+
+[data-theme="dark"] .edition-prose [style*="background"],
+[data-theme="dark"] .edition-prose [bgcolor] {
+  background-color: transparent !important;
+}
+
+[data-theme="dark"] .edition-prose mark {
+  background: color-mix(in srgb, var(--color-amber-save) 30%, transparent);
+  color: inherit;
+}
+
+[data-theme="dark"] .edition-prose img {
+  /* Take the glare off bright photos without washing them out. */
+  filter: brightness(0.92);
+}
+
+[data-theme="dark"] [data-read='true'] .edition-prose img {
+  filter: grayscale(1) brightness(0.92);
 }
 
 @media (prefers-reduced-motion: reduce) {

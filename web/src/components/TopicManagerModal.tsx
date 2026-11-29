@@ -110,7 +110,7 @@ function TopicPreviewPanel({
             </span>
           </div>
           {stale ? (
-            <p className="border-b border-border-subtle bg-amber-50/70 px-3.5 py-1.5 text-[12px] text-amber-800">
+            <p className="border-b border-border-subtle bg-amber-50/70 dark:bg-amber-save/10 px-3.5 py-1.5 text-[12px] text-amber-800 dark:text-amber-save">
               Prompt changed. Run preview again to refresh.
             </p>
           ) : null}
@@ -530,7 +530,7 @@ export function TopicManagerModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex max-w-full items-center justify-center overflow-x-hidden bg-ink/35 safe-modal-backdrop backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex max-w-full items-center justify-center overflow-x-hidden bg-ink/35 dark:bg-black/60 safe-modal-backdrop backdrop-blur-[2px]"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
@@ -569,14 +569,14 @@ export function TopicManagerModal({
           {error ? (
             <div
               role="alert"
-              className="flex items-center justify-between gap-3 border-b border-red-200 bg-red-50 px-4 py-2.5 text-[13px] font-medium text-crimson sm:px-5"
+              className="flex items-center justify-between gap-3 border-b border-red-200 dark:border-crimson/30 bg-red-50 dark:bg-crimson/12 px-4 py-2.5 text-[13px] font-medium text-crimson sm:px-5"
             >
               <span className="min-w-0 break-words">{error}</span>
               <button
                 type="button"
                 aria-label="Dismiss error"
                 onClick={() => setError(null)}
-                className="shrink-0 rounded px-1.5 py-0.5 text-crimson transition-colors duration-150 hover:bg-red-100"
+                className="shrink-0 rounded px-1.5 py-0.5 text-crimson transition-colors duration-150 hover:bg-red-100 dark:hover:bg-crimson/20"
               >
                 &times;
               </button>
@@ -652,7 +652,7 @@ export function TopicManagerModal({
                 <button
                   type="submit"
                   disabled={creating}
-                  className="rounded-lg bg-cobalt px-3.5 py-1.5 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-cobalt-hover disabled:cursor-not-allowed disabled:opacity-60"
+                  className="rounded-lg bg-cobalt-fill px-3.5 py-1.5 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-cobalt-fill-hover disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {creating ? 'Creating...' : 'Create topic'}
                 </button>
@@ -728,7 +728,7 @@ export function TopicManagerModal({
                               <button
                                 type="submit"
                                 disabled={saving}
-                                className="rounded-lg bg-cobalt px-3.5 py-1.5 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-cobalt-hover disabled:cursor-not-allowed disabled:opacity-60"
+                                className="rounded-lg bg-cobalt-fill px-3.5 py-1.5 text-[13px] font-medium text-white transition-colors duration-150 hover:bg-cobalt-fill-hover disabled:cursor-not-allowed disabled:opacity-60"
                               >
                                 {saving ? 'Saving...' : 'Save'}
                               </button>
@@ -766,7 +766,7 @@ export function TopicManagerModal({
                                     type="button"
                                     aria-label={`Confirm delete ${topic.name}`}
                                     onClick={() => void handleDelete(topic)}
-                                    className="rounded-md bg-crimson px-2.5 py-1 text-[13px] font-medium text-white transition-colors duration-150 hover:opacity-90"
+                                    className="rounded-md bg-crimson-fill px-2.5 py-1 text-[13px] font-medium text-white transition-colors duration-150 hover:opacity-90"
                                   >
                                     Confirm
                                   </button>
@@ -783,7 +783,7 @@ export function TopicManagerModal({
                                   type="button"
                                   aria-label={`Delete ${topic.name}`}
                                   onClick={() => setConfirmingDelete(topic.id)}
-                                  className="rounded-md px-2 py-1 text-[13px] font-medium text-crimson transition-colors duration-150 hover:bg-red-50"
+                                  className="rounded-md px-2 py-1 text-[13px] font-medium text-crimson transition-colors duration-150 hover:bg-red-50 dark:hover:bg-crimson/12"
                                 >
                                   Delete
                                 </button>
@@ -830,7 +830,7 @@ export function TopicManagerModal({
                                   type="button"
                                   aria-label={`Confirm delete ${topic.name}`}
                                   onClick={() => void handleDelete(topic)}
-                                  className="rounded-md bg-crimson px-2.5 py-1 text-[13px] font-medium text-white transition-colors duration-150 hover:opacity-90"
+                                  className="rounded-md bg-crimson-fill px-2.5 py-1 text-[13px] font-medium text-white transition-colors duration-150 hover:opacity-90"
                                 >
                                   Confirm
                                 </button>
@@ -847,7 +847,7 @@ export function TopicManagerModal({
                                 type="button"
                                 aria-label={`Delete ${topic.name}`}
                                 onClick={() => setConfirmingDelete(topic.id)}
-                                className="rounded-md px-2 py-1 text-[13px] font-medium text-subtle transition-colors duration-150 hover:bg-red-50 hover:text-crimson"
+                                className="rounded-md px-2 py-1 text-[13px] font-medium text-subtle transition-colors duration-150 hover:bg-red-50 dark:hover:bg-crimson/12 hover:text-crimson"
                               >
                                 Delete
                               </button>

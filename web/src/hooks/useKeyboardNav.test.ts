@@ -355,6 +355,32 @@ describe('useKeyboardNav', () => {
     expect(callbacks.onMarkAllRead).toHaveBeenCalledTimes(2)
   })
 
+  it('Shift+D cycles the theme; plain d and typing in a field do not', () => {
+    const onCycleTheme = vi.fn<() => void>()
+    const { send } = setup({ onCycleTheme })
+
+    send('D', { shiftKey: true })
+    expect(onCycleTheme).toHaveBeenCalledTimes(1)
+
+    send('d')
+    expect(onCycleTheme).toHaveBeenCalledTimes(1)
+
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    mounted.push(input)
+    act(() => {
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'D', shiftKey: true, bubbles: true }),
+      )
+    })
+    expect(onCycleTheme).toHaveBeenCalledTimes(1)
+  })
+
+  it('Shift+D is a no-op when no theme handler is wired', () => {
+    const { send } = setup()
+    expect(() => send('D', { shiftKey: true })).not.toThrow()
+  })
+
   it('g chords jump to Front Page, all unread, saved, and the quick switcher', () => {
     const { callbacks, send } = setup()
 

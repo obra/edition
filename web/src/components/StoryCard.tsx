@@ -126,7 +126,7 @@ function SwipeRowFrame({
           data-swipe-tray="right"
           className={`pointer-events-none absolute inset-0 flex items-center justify-start px-5 transition-colors duration-150 ${
             armed
-              ? 'bg-cobalt text-white'
+              ? 'bg-cobalt-fill text-white'
               : 'bg-cobalt-soft text-cobalt'
           }`}
         >
@@ -142,7 +142,7 @@ function SwipeRowFrame({
           data-swipe-tray="left"
           className={`pointer-events-none absolute inset-0 flex items-center justify-end px-5 transition-colors duration-150 ${
             armed
-              ? 'bg-muted text-white'
+              ? 'bg-muted text-white dark:text-canvas'
               : 'bg-surface-hover text-prose'
           }`}
         >
@@ -716,7 +716,7 @@ export function StoryCard({
                 }
                 className={`${tuneButtonClass} ${
                   item.feedback_value === -1
-                    ? 'bg-red-50 text-crimson hover:bg-red-50'
+                    ? 'bg-red-50 dark:bg-crimson/12 text-crimson hover:bg-red-50 dark:hover:bg-crimson/12'
                     : tuneButtonQuietClass
                 }`}
               >
@@ -773,7 +773,7 @@ export function StoryCard({
                 }
                 className={`${pillBaseClass} flex-1 justify-center ${
                   item.feedback_value === -1
-                    ? 'border-crimson/20 bg-red-50 text-crimson hover:bg-red-50'
+                    ? 'border-crimson/20 bg-red-50 dark:bg-crimson/12 text-crimson hover:bg-red-50 dark:hover:bg-crimson/12'
                     : pillQuietClass
                 }`}
               >

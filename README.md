@@ -156,6 +156,7 @@ The migrator preserves primary keys, rebuilds FTS and vector statistics, verifie
 | `g a` / `g s` | Jump to All Unread / Saved |
 | `g t` | Open quick topic and feed switcher |
 | `/` | Focus search |
+| `Shift+D` | Cycle theme: System / Light / Dark |
 | `?` | Show keyboard shortcuts |
 | `Esc` | Cancel edit or close modal |
 

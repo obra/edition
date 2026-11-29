@@ -149,12 +149,12 @@ export function QuickSwitcher({
 
   const optionClasses = (isActive: boolean) =>
     `block w-full cursor-pointer rounded-md px-3 py-2 text-left text-sm transition-colors duration-150 ${
-      isActive ? 'bg-cobalt text-white' : 'text-prose hover:bg-surface-hover hover:text-ink'
+      isActive ? 'bg-cobalt-fill text-white' : 'text-prose hover:bg-surface-hover hover:text-ink'
     }`
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-ink/35 safe-modal-top-offset backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-ink/35 dark:bg-black/60 safe-modal-top-offset backdrop-blur-[2px]"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}

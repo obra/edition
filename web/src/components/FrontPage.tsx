@@ -222,7 +222,7 @@ function TopicBriefCard({
                 onTopicFeedback(topicId, brief.feedback_value === -1 ? 0 : -1)
               }
               className={`${tuneButtonClass} ${
-                brief.feedback_value === -1 ? 'bg-red-50 text-crimson' : ''
+                brief.feedback_value === -1 ? 'bg-red-50 dark:bg-crimson/12 text-crimson' : ''
               }`}
             >
               <IconThumbDown />

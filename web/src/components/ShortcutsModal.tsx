@@ -75,6 +75,10 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
+    title: 'Display',
+    rows: [{ keys: ['Shift+D'], description: 'Cycle theme: system, light, dark' }],
+  },
+  {
     title: 'Help',
     rows: [
       { keys: ['?'], description: 'Show this keyboard shortcut sheet' },
@@ -93,7 +97,7 @@ export function ShortcutsModal({ open, onClose }: ShortcutsModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/35 safe-modal-centered backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/35 dark:bg-black/60 safe-modal-centered backdrop-blur-[2px]"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
