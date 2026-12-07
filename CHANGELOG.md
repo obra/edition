@@ -18,6 +18,11 @@ All notable user-facing changes to Edition are documented here. **Settings -> Re
 ### Changed
 - **Unified Settings workspace:** Merged **Manage feeds** (`Feeds` and `Social`) into a single responsive **Settings** dialog (`Feeds`, `Social`, `Reading`, `Prompts`, `Capture`, `Account`, `Releases`) with one **Settings** button in the sidebar footer, a quick **+** add-feed shortcut beside **Feeds**, and a **Social settings** header button on social link feeds.
 
+## 2026-12-07: Choose an AI provider per role
+
+### Added
+- **Choose an AI provider per role:** Embeddings, story and topic decisions, and briefing generation can each use LunaRoute or Ollama, local or hosted, through `EDITION_EMBED_PROVIDER`, `EDITION_DECIDER_PROVIDER`, and `EDITION_LLM_PROVIDER` (see `docs/ai-providers.md`). LunaRoute remains the default, and Ollama vectors are stored separately so switching back keeps your existing vectors.
+
 ## 2026-12-07: v2026.12.07 - Articles & Social, Shared Links, and Social Clustering
 
 ### Added

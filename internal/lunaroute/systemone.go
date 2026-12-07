@@ -75,6 +75,9 @@ func (c *Client) decideQuestions(ctx context.Context, model, state string, promp
 		if answer.NOUL == nil {
 			return nil, fmt.Errorf("lunaroute: systemone answer for %q has no noul value", key)
 		}
+		if *answer.NOUL < 0 || *answer.NOUL > 1 {
+			return nil, fmt.Errorf("lunaroute: systemone answer for %q has noul %v outside [0, 1]", key, *answer.NOUL)
+		}
 		probabilities[key] = *answer.NOUL
 	}
 	return probabilities, nil

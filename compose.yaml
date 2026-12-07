@@ -19,6 +19,16 @@ services:
       EDITION_EMBED_MODEL: ${EDITION_EMBED_MODEL:-emb-qwen3}
       EDITION_DECIDER_MODEL: ${EDITION_DECIDER_MODEL:-pplx-decider-v1.3}
       EDITION_LLM_MODEL: ${EDITION_LLM_MODEL:-deepseek-4.1-flash-background}
+      EDITION_EMBED_PROVIDER: ${EDITION_EMBED_PROVIDER:-}
+      EDITION_EMBED_BASE_URL: ${EDITION_EMBED_BASE_URL:-}
+      EDITION_EMBED_API_KEY: ${EDITION_EMBED_API_KEY:-}
+      EDITION_DECIDER_PROVIDER: ${EDITION_DECIDER_PROVIDER:-}
+      EDITION_DECIDER_BASE_URL: ${EDITION_DECIDER_BASE_URL:-}
+      EDITION_DECIDER_API_KEY: ${EDITION_DECIDER_API_KEY:-}
+      EDITION_LLM_PROVIDER: ${EDITION_LLM_PROVIDER:-}
+      EDITION_LLM_BASE_URL: ${EDITION_LLM_BASE_URL:-}
+      EDITION_LLM_API_KEY: ${EDITION_LLM_API_KEY:-}
+      OLLAMA_API_KEY: ${OLLAMA_API_KEY:-}
       EDITION_ALLOW_PRIVATE_FEEDS: ${EDITION_ALLOW_PRIVATE_FEEDS:-false}
       EDITION_POLLER_WORKERS: ${EDITION_POLLER_WORKERS:-8}
       EDITION_CLUSTER_WINDOW_DAYS: ${EDITION_CLUSTER_WINDOW_DAYS:-30}
@@ -28,6 +38,10 @@ services:
       EDITION_DIM_THRESHOLD: ${EDITION_DIM_THRESHOLD:--0.35}
       EDITION_EMBED_BACKFILL: ${EDITION_EMBED_BACKFILL:-true}
       EDITION_TIMEZONE: ${EDITION_TIMEZONE:-UTC}
+    # Lets the container reach an Ollama server on the host as
+    # http://host.docker.internal:11434 on Linux too (Docker Desktop provides it).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - edition_data:/data
     restart: unless-stopped
