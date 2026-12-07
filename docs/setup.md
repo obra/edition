@@ -81,6 +81,10 @@ Open **Saved**, paste any public article URL into **Paste a URL to read later...
 
 Open **Settings → Capture** to copy the desktop browser bookmarklet, view the iOS Share Sheet Shortcut recipe, or mint hashed Bearer API tokens. Headless CLI tools can also sign in through the device approval screen at `/device`.
 
+When upgrading, replace older bookmarklets from **Settings → Capture** and let the installed app update its share target (reinstall if your browser keeps the old one). The new bookmarklet opens Edition without sending the source page as a referrer. The installed app receives shared fields in a POST. With its service worker active, it can open the shared link offline. Keep the tab open and reload when connected to finish saving.
+
+Edition holds the pending link and title in the current tab while you sign in. If your deployment uses a separate sign-in gateway, sign in there before sharing sensitive links. Gateway redirects can discard a POST or carry the bookmarklet fragment into the gateway's own page, where its scripts can read it.
+
 ## Stop and return to your feeds
 
 Run `docker compose stop` to pause Edition and `docker compose start` to resume. The `edition_data` named volume holds `/data/edition.db`, including your account, subscriptions, bookmarks, and reading state. Keep using the same Compose project name. Even `docker compose down` followed by `docker compose up -d` preserves the named volume; **never run `down -v`**, which deletes it.

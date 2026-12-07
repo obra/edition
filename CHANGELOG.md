@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Edition are documented here. **Settings -> Releases** renders these release notes directly from this file, including offline.
 
+## 2026-12-06: Private link sharing
+
+### Fixed
+- **Private link sharing:** The updated bookmarklet and installed share target keep shared links and titles out of HTTP request URLs, including during Edition sign-in. Copy the new bookmarklet from **Settings -> Capture** to replace an older one.
+
 ## 2026-12-05: Release notes, Dark mode, and Passkey sign-in
 
 ### Added

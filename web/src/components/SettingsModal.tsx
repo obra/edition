@@ -628,7 +628,7 @@ export function SettingsModal({
   const canUsePasskeys = isPasskeySupported() && Boolean(auth?.passkeys_enabled)
   const signInMethod = auth?.auth_method === 'passkey' ? 'Signed in with passkey' : auth?.auth_method === 'password' ? 'Signed in with password' : 'Signed in'
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
-  const bookmarklet = `javascript:void(window.open('${origin}/?share=1&url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title),'edition_save','width=520,height=640'))`
+  const bookmarklet = `javascript:void(window.open('${origin}/#share=1&url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title),'_blank','noreferrer,noopener,width=520,height=640'))`
 
   return (
     <div

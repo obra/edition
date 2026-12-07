@@ -3,9 +3,12 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"html"
+	"io"
 	"io/fs"
 	"mime"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 	"time"
@@ -27,6 +30,27 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 // WriteError writes a JSON error envelope with the given status code.
 func WriteError(w http.ResponseWriter, status int, message string) {
 	WriteJSON(w, status, map[string]string{"error": message})
+}
+
+// receiveShare handles installed share targets whose service worker is not
+// controlling the navigation yet. Do not reflect the form in HTTP headers:
+// redirect response headers may also be recorded by a reverse proxy.
+func receiveShare(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid share form", http.StatusBadRequest)
+		return
+	}
+	params := url.Values{"share": {"1"}}
+	for _, field := range []string{"url", "title", "text"} {
+		if value := r.PostForm.Get(field); value != "" {
+			params.Set(field, value)
+		}
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = io.WriteString(w, `<!doctype html><meta http-equiv="refresh" content="0;url=/#`+html.EscapeString(params.Encode())+`"><title>Opening Edition</title>`)
 }
 
 // SPAHandler serves the single-page app from spaFS. Requests for /api/ paths

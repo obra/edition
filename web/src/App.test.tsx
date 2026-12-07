@@ -2384,7 +2384,7 @@ describe('App', () => {
     expect(await screen.findByText('Saved to Read Later')).toBeInTheDocument()
   })
 
-  it('TestShareTargetUrlParamSavesStripsQueryAndOpensSaved', async () => {
+  it('TestLegacyShareTargetUrlParamSavesStripsQueryAndOpensSaved', async () => {
     window.history.replaceState(
       {},
       '',
@@ -2428,7 +2428,7 @@ describe('App', () => {
     window.history.replaceState(
       {},
       '',
-      '/?share=1&text=Check+this+out+https://example.com/from-text.',
+      '/#share=1&text=Check+this+out+https://example.com/from-text.',
     )
     const fetchMock = installFetch(
       readerRoutes({
@@ -2462,11 +2462,11 @@ describe('App', () => {
     expect(window.location.search).toBe('')
   })
 
-  it('TestShareTargetPreservesShareQueryWhenSaveRejectsSoReloadCanRetry', async () => {
+  it('TestShareTargetRetainsPrivateTabStateWhenSaveRejectsSoReloadCanRetry', async () => {
     window.history.replaceState(
       {},
       '',
-      '/?share=1&url=https%3A%2F%2Fexample.com%2Fretry&title=Retry+Later',
+      '/#share=1&url=https%3A%2F%2Fexample.com%2Fretry&title=Retry+Later',
     )
     const fetchMock = installFetch(
       readerRoutes({
@@ -2481,14 +2481,38 @@ describe('App', () => {
 
     expect(await screen.findByText('Could not save URL')).toBeInTheDocument()
     expect(postBodies(fetchMock, '/api/saved')).toHaveLength(1)
-    expect(window.location.search).toContain('share=1')
-    expect(window.location.search).toContain(
-      'url=https%3A%2F%2Fexample.com%2Fretry',
-    )
+    expect(window.location.href).toBe(window.location.origin + '/')
+    expect(window.history.state.editionShare).toEqual({
+      url: 'https://example.com/retry',
+      title: 'Retry Later',
+    })
+  })
+
+  it('shows an offline share as pending until reconnecting and saving', async () => {
+    const online = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false)
+    vi.spyOn(defaultOfflineStore, 'loadAuth').mockResolvedValue({
+      auth_enabled: true, authenticated: true,
+    })
+    window.history.replaceState({}, '', '/#share=1&url=https://example.test/offline')
+    const fetchMock = installFetch(readerRoutes({
+      'POST /api/saved': () => jsonResponse({
+        article: clone(savedArticleFixture), created: true, deduplicated: false,
+      }, 201),
+    }))
+    render(<App />)
+    const notice = await screen.findByTestId('offline-status-bar')
+    expect(notice).toHaveTextContent('Keep this tab open until your shared link is saved')
+    expect(postBodies(fetchMock, '/api/saved')).toEqual([])
+
+    online.mockReturnValue(true)
+    fireEvent(window, new Event('online'))
+    expect(await screen.findByText('Saved to Read Later')).toBeInTheDocument()
+    expect(postBodies(fetchMock, '/api/saved')).toHaveLength(1)
+    expect(window.history.state.editionShare).toBeUndefined()
   })
 
   it('TestShareTargetWithoutUrlWarnsAndDoesNotPost', async () => {
-    window.history.replaceState({}, '', '/?share=1&text=No+link+here')
+    window.history.replaceState({}, '', '/#share=1&text=No+link+here')
     const fetchMock = installFetch(readerRoutes())
     render(<App />)
 
@@ -2503,7 +2527,7 @@ describe('App', () => {
     window.history.replaceState(
       {},
       '',
-      '/?share=1&url=https%3A%2F%2Fexample.com%2Fonce',
+      '/#share=1&url=https%3A%2F%2Fexample.com%2Fonce',
     )
     const fetchMock = installFetch(
       readerRoutes({
@@ -2541,7 +2565,7 @@ describe('App', () => {
     window.history.replaceState(
       {},
       '',
-      '/?share=1&url=https%3A%2F%2Fexample.com%2Fstale&title=Stale+Session',
+      '/#share=1&url=https%3A%2F%2Fexample.com%2Fstale&title=Stale+Session',
     )
     let settleAuth!: (response: Response) => void
     const authResponse = new Promise<Response>((resolve) => {
@@ -2572,7 +2596,8 @@ describe('App', () => {
     // The cached authenticated session renders the reader immediately, but
     // the share target must wait for the server to verify the session.
     expect(await screen.findByTestId('front-page')).toBeInTheDocument()
-    expect(window.location.search).toContain('share=1')
+    expect(window.location.href).toBe(window.location.origin + '/')
+    expect(window.history.state.editionShare.title).toBe('Stale Session')
     expect(postBodies(fetchMock, '/api/saved')).toEqual([])
 
     await act(async () => {
@@ -2580,7 +2605,8 @@ describe('App', () => {
       await authResponse
     })
     expect(await screen.findByLabelText('Password')).toBeInTheDocument()
-    expect(window.location.search).toContain('share=1')
+    expect(window.location.href).toBe(window.location.origin + '/')
+    expect(window.history.state.editionShare.title).toBe('Stale Session')
     expect(postBodies(fetchMock, '/api/saved')).toEqual([])
 
     fireEvent.change(screen.getByLabelText('Password'), {
@@ -2596,7 +2622,10 @@ describe('App', () => {
       }),
     )
     expect(await screen.findByText('Saved to Read Later')).toBeInTheDocument()
-    expect(window.location.search).toBe('')
+    expect(window.history.state.editionShare).toBeUndefined()
+    for (const [target] of fetchMock.mock.calls) {
+      expect(String(target)).not.toMatch(/Stale|stale|example\.com/i)
+    }
   })
 
   it('TestSetupCreatesAccountAndOpensPasskeyPrompt', async () => {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 interface NodeFsLike {
   readFileSync(path: string, encoding: 'utf8'): string
@@ -20,13 +20,35 @@ function stripLineComments(source: string): string {
   return source.replace(/\/\/.*$/gm, '')
 }
 
+function workerNavigation(origin: string, network?: unknown, caches?: unknown) {
+  type FetchEvent = {
+    request: { method: string; mode: string; url: string; formData: () => Promise<FormData | undefined> }
+    respondWith: (response: Promise<Response> | Response) => void
+  }
+  let onFetch!: (event: FetchEvent) => void
+  new Function('self', 'fetch', 'caches', swSource)({
+    location: { origin },
+    addEventListener(name: string, fn: typeof onFetch) {
+      if (name === 'fetch') onFetch = fn
+    },
+  }, network, caches)
+  return async (path: string, method = 'GET', form?: FormData) => {
+    let response!: Promise<Response> | Response
+    onFetch({
+      request: { method, mode: 'navigate', url: origin + path, formData: async () => form },
+      respondWith(value) { response = value },
+    })
+    return await response
+  }
+}
+
 describe('service worker security hygiene', () => {
   it('bumps the API cache to v3 so old settings responses are pruned', () => {
     expect(swSource).toContain("const API_CACHE = 'edition-api-v3'")
   })
 
-  it('bumps the shell cache to v3 so pre-dark-mode HTML is evicted on activate', () => {
-    expect(swSource).toContain("const SHELL_CACHE = 'edition-shell-v3'")
+  it('bumps the shell cache to v4 so legacy share query URLs are evicted on activate', () => {
+    expect(swSource).toContain("const SHELL_CACHE = 'edition-shell-v4'")
   })
 
   it('never caches /api/settings/ responses in CacheStorage', () => {
@@ -35,36 +57,53 @@ describe('service worker security hygiene', () => {
     )
   })
 
-  it('does not cache /device or /device/ navigation URLs in the shell cache', () => {
-    const start = swSource.indexOf("if (request.mode === 'navigate')")
-    const end = swSource.indexOf('// Content-hashed bundles')
-    expect(start).toBeGreaterThan(-1)
-    expect(end).toBeGreaterThan(start)
-    const navigation = swSource.slice(start, end)
-    const deviceIndex = navigation.indexOf('url.pathname.replace')
-    const networkFirstIndex = navigation.indexOf(
-      'networkFirst(request, SHELL_CACHE',
+  it.each(['/device', '/device/', '/device//', '/#share=1&title=Synthetic'])(
+    'does not retain private navigation %s and can still open its shell offline',
+    async (path) => {
+      const origin = 'https://edition.test'
+      const shell = new Response('shell')
+      const cache = { match: vi.fn().mockResolvedValue(shell), put: vi.fn() }
+      const network = vi.fn().mockResolvedValueOnce(shell).mockRejectedValueOnce(new Error('offline'))
+      const navigate = workerNavigation(origin, network, { open: async () => cache })
+      expect(await navigate(path)).toBe(shell)
+      expect(await navigate(path)).toBe(shell)
+      expect(cache.match.mock.calls).toEqual([['/index.html']])
+      expect(cache.put).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(['/', '/devices'])('still caches an ordinary shell navigation to %s', async (path) => {
+    const origin = 'https://edition.test'
+    const cache = { put: vi.fn().mockResolvedValue(undefined) }
+    const navigate = workerNavigation(origin, async () => new Response('shell'), { open: async () => cache })
+    await navigate(path)
+    expect(cache.put).toHaveBeenCalledWith(
+      expect.objectContaining({ url: origin + path }), expect.any(Response),
     )
-    expect(deviceIndex).toBeGreaterThan(-1)
-    expect(networkFirstIndex).toBeGreaterThan(-1)
-    expect(deviceIndex).toBeLessThan(networkFirstIndex)
+  })
 
-    const deviceBranch = navigation.slice(deviceIndex, networkFirstIndex)
-    expect(deviceBranch).toContain('fetch(request)')
-    expect(deviceBranch).toContain("'/index.html'")
-    expect(deviceBranch).not.toContain('networkFirst')
-
-    const predicateEnd = navigation.indexOf(') {', deviceIndex)
-    expect(predicateEnd).toBeGreaterThan(deviceIndex)
-    const predicate = new Function(
-      'url',
-      `return ${navigation.slice(deviceIndex, predicateEnd)}`,
-    ) as unknown as (url: { pathname: string }) => boolean
-    expect(predicate({ pathname: '/device' })).toBe(true)
-    expect(predicate({ pathname: '/device/' })).toBe(true)
-    expect(predicate({ pathname: '/device//' })).toBe(true)
-    expect(predicate({ pathname: '/' })).toBe(false)
-    expect(predicate({ pathname: '/devices' })).toBe(false)
+  it('accepts the manifest POST offline and redirects with only a fragment carrying the fields', async () => {
+    const { share_target: target } = JSON.parse(
+      fs!.readFileSync(`${nodeProcess!.cwd()}/public/manifest.webmanifest`, 'utf8'),
+    )
+    expect(target).toMatchObject({
+      action: '/share', method: 'POST', enctype: 'application/x-www-form-urlencoded',
+      params: { url: 'url', title: 'title', text: 'text' },
+    })
+    const origin = 'https://edition.test'
+    // Network and Cache Storage are deliberately unavailable in this worker.
+    const navigate = workerNavigation(origin)
+    const form = new FormData()
+    form.set('url', 'https://article.test/path?private=synthetic')
+    form.set('title', 'Synthetic & title')
+    form.set('text', 'Synthetic shared text')
+    const redirect = await navigate(target.action, target.method, form)
+    expect(redirect.status).toBe(303)
+    const location = new URL(redirect.headers.get('Location')!)
+    expect(location.origin + location.pathname + location.search).toBe(origin + '/')
+    expect(Object.fromEntries(new URLSearchParams(location.hash.slice(1)))).toEqual({
+      share: '1', ...Object.fromEntries(form),
+    })
   })
 
   it('uses no Notification or push APIs', () => {

@@ -1,8 +1,11 @@
 package api_test
 
 import (
+	"html"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -45,5 +48,34 @@ func TestSPAHandlerPWACacheAndContentHeaders(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestShareFormFallbackKeepsFieldsOutOfHTTPHeaders(t *testing.T) {
+	router := api.NewRouter(api.RouterDeps{})
+	form := url.Values{
+		"url":   {"https://example.test/synthetic?x=1&y=2"},
+		"title": {`Synthetic "title" <tag>`},
+		"text":  {"Synthetic text"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/share", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" ||
+		rec.Header().Get("Referrer-Policy") != "no-referrer" || rec.Header().Get("Location") != "" {
+		t.Fatalf("unexpected share handoff: %d %v", rec.Code, rec.Header())
+	}
+	form.Set("share", "1")
+	if !strings.Contains(html.UnescapeString(rec.Body.String()), `content="0;url=/#`+form.Encode()+`"`) {
+		t.Fatal("handoff did not encode the expected form as a local fragment")
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/share", strings.NewReader("url="+strings.Repeat("a", 2<<20)))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("oversized form returned %d", rec.Code)
 	}
 }

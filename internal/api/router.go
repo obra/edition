@@ -93,6 +93,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 	mux := http.NewServeMux()
 
 	// Public routes.
+	mux.HandleFunc("POST /share", receiveShare)
 	mux.HandleFunc("GET /api/health", h.health)
 	mux.HandleFunc("GET /api/auth/status", auth.StatusHandler())
 	mux.HandleFunc("POST /api/auth/login", auth.LoginHandler())

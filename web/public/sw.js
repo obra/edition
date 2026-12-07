@@ -4,7 +4,7 @@
 // - Flushes the offline outbox on Background Sync and pulls /api/sync deltas on Periodic Sync
 // Intentionally implements zero Push or Notification APIs.
 
-const SHELL_CACHE = 'edition-shell-v3'
+const SHELL_CACHE = 'edition-shell-v4'
 const ASSET_CACHE = 'edition-assets-v2'
 const FONT_CACHE = 'edition-fonts-v1'
 const API_CACHE = 'edition-api-v3'
@@ -457,11 +457,29 @@ self.addEventListener('message', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const { request } = event
+  const url = new URL(request.url)
+  if (url.origin === self.location.origin && request.mode === 'navigate') {
+    if (url.pathname === '/share' && request.method === 'POST') {
+      // This local redirect also works offline. The body stays in the browser.
+      event.respondWith(request.formData().then((form) => {
+        const params = new URLSearchParams({ share: '1' })
+        for (const field of ['url', 'title', 'text']) {
+          const value = form.get(field)
+          if (typeof value === 'string') params.set(field, value)
+        }
+        return Response.redirect(url.origin + '/#' + params, 303)
+      }))
+      return
+    }
+    // Older installed manifests and bookmarklets still generate GET shares.
+    if (url.pathname === '/' && request.method === 'GET' && url.searchParams.get('share') === '1') {
+      event.respondWith(Response.redirect(url.origin + '/#' + url.searchParams, 302))
+      return
+    }
+  }
   if (request.method !== 'GET') {
     return
   }
-
-  const url = new URL(request.url)
 
   // Keep Google Fonts crisp when offline.
   if (
@@ -488,8 +506,9 @@ self.addEventListener('fetch', (event) => {
 
   // App shell navigations (including iOS/iPadOS Home Screen cold launch offline).
   if (request.mode === 'navigate') {
-    // Device approval URLs carry short-lived codes; never store them in a cache.
-    if (url.pathname.replace(/\/+$/, '') === '/device') {
+    // A navigation Request can retain a fragment in Cache Storage even
+    // though HTTP omits it. Shares and device approval codes stay out of it.
+    if (url.hash || url.pathname.replace(/\/+$/, '') === '/device') {
       event.respondWith(
         fetch(request).catch(async () => {
           const shell = await caches.open(SHELL_CACHE)

@@ -1321,10 +1321,11 @@ describe('SettingsModal Capture tab', () => {
 
     const bookmarklet = screen.getByTestId('bookmarklet-snippet')
     expect(bookmarklet).toHaveTextContent(
-      `javascript:void(window.open('${origin}/?share=1&url='`,
+      `javascript:void(window.open('${origin}/#share=1&url='`,
     )
     expect(bookmarklet).toHaveTextContent('encodeURIComponent(location.href)')
     expect(bookmarklet).toHaveTextContent('encodeURIComponent(document.title)')
+    expect(bookmarklet).toHaveTextContent("'_blank','noreferrer,noopener,")
     expect(
       screen.getByText(
         'Save the current page with your existing browser session. Copy and save as a browser bookmark.',

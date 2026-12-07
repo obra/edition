@@ -67,6 +67,12 @@ function streamTitle(store: ReaderStore): string {
   return store.filter === 'all' ? 'All Stories' : 'All Unread'
 }
 
+function pendingShareNotice(isOffline: boolean): string | undefined {
+  if (isOffline && window.history.state?.editionShare) {
+    return 'Offline. Keep this tab open until your shared link is saved.'
+  }
+}
+
 function extractSharedUrl(params: URLSearchParams): string | null {
   const direct = safeExternalUrl(params.get('url') ?? '')
   if (direct) {
@@ -150,6 +156,22 @@ function isDeviceRoute(pathname: string): boolean {
 }
 
 export default function App(): JSX.Element {
+  // A share survives Edition login and a refresh after a failed save. Keep
+  // only the URL and title in this history entry, including for old bookmarks.
+  useEffect(() => {
+    const fragment = new URLSearchParams(window.location.hash.slice(1))
+    const params = fragment.get('share') === '1'
+      ? fragment
+      : new URLSearchParams(window.location.search)
+    if (params.get('share') !== '1') return
+    const editionShare = {
+      url: extractSharedUrl(params),
+      title: (params.get('title') ?? '').trim(),
+    }
+    window.history.replaceState(
+      { ...window.history.state, editionShare }, '', window.location.pathname,
+    )
+  }, [])
   const store = useReaderStore()
   const { settings, updateSettings, resetSettings } = useUxSettings()
   useThemeSync(settings.theme)
@@ -177,10 +199,11 @@ export default function App(): JSX.Element {
     })
   }
 
+  const offlineShareNotice = pendingShareNotice(store.isOffline)
   if (!store.auth) {
     return (
       <div className="edition-app-shell flex items-center justify-center bg-canvas safe-px-4 text-sm text-muted">
-        Loading...
+        {offlineShareNotice ?? 'Loading...'}
       </div>
     )
   }
@@ -195,7 +218,7 @@ export default function App(): JSX.Element {
         auth={store.auth}
         onLogin={store.login}
         onPasskeyLogin={store.loginWithPasskey}
-        error={store.error}
+        error={offlineShareNotice ?? store.error}
       />
     )
   }
@@ -281,6 +304,7 @@ function Reader({
   const mobileStreamMenuRef = useRef<HTMLDivElement>(null)
   const desktopMarkAllRef = useRef<HTMLDivElement>(null)
   const navLockRef = useRef(false)
+  const offlineShareNotice = pendingShareNotice(store.isOffline)
   const shareHandledRef = useRef(false)
   const shareInFlightRef = useRef(false)
 
@@ -439,11 +463,11 @@ function Reader({
 
   useEffect(() => {
     if (shareHandledRef.current || shareInFlightRef.current) return
-    if (!store.authVerified) return
-    const params = new URLSearchParams(window.location.search)
-    if (params.get('share') !== '1') return
-    const sharedUrl = extractSharedUrl(params)
-    const sharedTitle = (params.get('title') ?? '').trim()
+    if (!store.authVerified || store.isOffline) return
+    const share = window.history.state?.editionShare
+    if (!share) return
+    const sharedUrl = safeExternalUrl(share.url)
+    const sharedTitle = share.title
     if (!sharedUrl) {
       shareHandledRef.current = true
       window.history.replaceState({}, '', window.location.pathname)
@@ -474,7 +498,7 @@ function Reader({
           setSaveToast('Could not save URL')
         },
       )
-  }, [store.authVerified, store.saveUrl])
+  }, [store.authVerified, store.isOffline, store.saveUrl])
 
   useEffect(() => {
     if (saveToast === null) return
@@ -1609,8 +1633,8 @@ function Reader({
               ) : (
                 <IconCloudOff className="h-3.5 w-3.5 shrink-0 text-subtle" />
               )}
-              <span className="truncate">
-                {store.syncing
+              <span className={offlineShareNotice ? undefined : 'truncate'}>
+                {offlineShareNotice ?? (store.syncing
                   ? 'Syncing changes...'
                   : store.isOffline
                     ? store.pendingSyncCount > 0
@@ -1618,7 +1642,7 @@ function Reader({
                       : store.syncMeta && store.syncMeta.articleCount > 0
                         ? `Offline · ${store.syncMeta.articleCount} stories ready`
                         : 'Offline · Reading cached stories'
-                    : `${store.pendingSyncCount} ${store.pendingSyncCount === 1 ? 'change' : 'changes'} waiting to sync`}
+                    : `${store.pendingSyncCount} ${store.pendingSyncCount === 1 ? 'change' : 'changes'} waiting to sync`)}
               </span>
             </span>
             {!store.isOffline && !store.syncing && store.pendingSyncCount > 0 ? (
