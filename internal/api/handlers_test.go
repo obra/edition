@@ -5,12 +5,16 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
+	"log"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -33,6 +37,7 @@ const (
 type recordingDiscoverer struct {
 	mu    sync.Mutex
 	feeds []model.DiscoveredFeed
+	err   error
 	calls int
 }
 
@@ -40,7 +45,7 @@ func (d *recordingDiscoverer) Discover(ctx context.Context, rawURL string) ([]mo
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.calls++
-	return d.feeds, nil
+	return d.feeds, d.err
 }
 
 func (d *recordingDiscoverer) callCount() int {
@@ -958,6 +963,57 @@ func TestAPIFeedCRUDAndOPML(t *testing.T) {
 	}
 	if calls := app.discoverer.callCount(); calls != 1 {
 		t.Errorf("discoverer calls = %d, want 1", calls)
+	}
+}
+
+func TestAPIDiscoverFeedsLogsSafeFailure(t *testing.T) {
+	const requestBody = `{"url":"https://submitted-user:submitted-pass@example.invalid/submitted-path?q=submitted-query#submitted-fragment"}`
+	const redirectURL = "https://redirect.invalid/redirect-path?q=redirect-query"
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"timeout", &url.Error{Op: "Get", URL: redirectURL, Err: context.DeadlineExceeded}, "feed discovery: request timed out"},
+		{"canceled", &url.Error{Op: "Get", URL: redirectURL, Err: context.Canceled}, "feed discovery: request canceled"},
+		{"transport", &url.Error{Op: "Get", URL: redirectURL, Err: errors.New("private detail")}, "feed discovery: request failed"},
+		{"other", errors.New("private detail"), "feed discovery failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			prevWriter, prevFlags := log.Writer(), log.Flags()
+			slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+			t.Cleanup(func() {
+				slog.SetDefault(prev)
+				log.SetOutput(prevWriter)
+				log.SetFlags(prevFlags)
+			})
+
+			router := api.NewRouter(api.RouterDeps{
+				Feeds: service.NewFeedService(nil, &recordingDiscoverer{err: tc.err}, nil, nil),
+			})
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/feeds/discover", strings.NewReader(requestBody)))
+			if w.Code != http.StatusInternalServerError || strings.TrimSpace(w.Body.String()) != `{"error":"internal server error"}` {
+				t.Fatalf("unexpected discovery response (status %d)", w.Code)
+			}
+			for _, marker := range []string{"submitted-", "example.invalid", "redirect.invalid", "redirect-", "private detail"} {
+				if strings.Contains(logs.String(), marker) {
+					t.Errorf("server log contains private discovery detail %q", marker)
+				}
+			}
+			var record struct {
+				Msg   string
+				Error string
+			}
+			if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
+				t.Fatalf("decode log record: %v", err)
+			}
+			if record.Msg != "api internal error" || record.Error != tc.want {
+				t.Errorf("expected a log event with category %q", tc.want)
+			}
+		})
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 	"time"
 
@@ -121,9 +122,31 @@ func (s *FeedService) DiscoverFeeds(ctx context.Context, rawURL string) ([]model
 	}
 	feeds, err := s.discoverer.Discover(ctx, rawURL)
 	if err != nil {
-		return nil, fmt.Errorf("discover feeds for %q: %w", rawURL, err)
+		return nil, discoveryError{cause: err}
 	}
 	return feeds, nil
+}
+
+// discoveryError preserves errors.Is/As while keeping private URLs and other
+// upstream error text out of logs.
+type discoveryError struct {
+	cause error
+}
+
+func (e discoveryError) Unwrap() error { return e.cause }
+
+func (e discoveryError) Error() string {
+	if errors.Is(e.cause, context.Canceled) {
+		return "feed discovery: request canceled"
+	}
+	var networkError net.Error
+	if errors.As(e.cause, &networkError) {
+		if networkError.Timeout() {
+			return "feed discovery: request timed out"
+		}
+		return "feed discovery: request failed"
+	}
+	return "feed discovery failed"
 }
 
 // CreateFeed subscribes to url, reactivating an unsubscribed feed with that
