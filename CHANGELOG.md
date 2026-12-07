@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Edition are documented here. **Settings -> Releases** renders these release notes directly from this file, including offline.
 
+## 2026-12-06: Local Docker installs
+
+### Changed
+- **Docker Compose:** Edition now opens on `127.0.0.1:8080` by default. If other devices connect directly, set `EDITION_HOST_IP` to the desired host interface address before recreating the container. Use `EDITION_PORT` to choose a different host port.
+
 ## 2026-12-05: Release notes, Dark mode, and Passkey sign-in
 
 ### Added

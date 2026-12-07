@@ -146,7 +146,7 @@ func TestPublishedReadingAndInstallPaths(t *testing.T) {
 		text := string(body)
 		for _, step := range []string{
 			"git clone https://github.com/obra/edition.git",
-			"127.0.0.1:${EDITION_PORT:-8080}:8080",
+			"EDITION_HOST_IP=127.0.0.1",
 			"up -d --build",
 			"/api/health",
 			"/api/auth/status",

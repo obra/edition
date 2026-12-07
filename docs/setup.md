@@ -18,13 +18,9 @@ Continue only after the clone succeeds. Run the remaining commands from that new
 
 ## Keep the reader on this computer
 
-The stock `compose.yaml` publishes port `8080` on **all network interfaces** (`0.0.0.0`). Before starting Edition for local-only use, edit `compose.yaml`: under `services.edition.ports`, replace the line containing `0.0.0.0` with this loopback mapping and keep it as the only port entry:
+Compose publishes Edition on `127.0.0.1:8080` by default. If that port is in use, set `EDITION_PORT` to a free port in the `.env` file described below and use that port in the URLs.
 
-```yaml
-      - "127.0.0.1:${EDITION_PORT:-8080}:8080"
-```
-
-Leave `EDITION_ADDR` alone: it controls the listener inside the container. If another service already uses host port `8080`, set `EDITION_PORT` to a free port in `.env` and substitute that port in the URLs below.
+For direct access from another network interface, first create your account locally, then set `EDITION_HOST_IP` in `.env` to that interface's IP address and run `docker compose up -d` to apply it. Set `EDITION_HOST_IP=0.0.0.0` only if you intend to publish on every IPv4 interface. Keep the container listener `EDITION_ADDR=:8080`.
 
 If you plan to serve Edition across a private network or Tailscale tailnet, put an HTTPS reverse proxy (such as `tailscale serve`) in front of `127.0.0.1:8080` and set `EDITION_PUBLIC_URL=https://your-host.example` in `.env` so passkeys and mobile PWA sync work over HTTPS.
 

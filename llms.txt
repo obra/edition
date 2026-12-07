@@ -33,9 +33,9 @@ test ! -e "$project" &&
 
 Keep the default database path, `/data/edition.db`, on the project-scoped `edition_data` volume. Leave `LUNAROUTE_API_KEY` blank. Leave `EDITION_AUTH_DISABLED` unset (`false` by default) so first-run account protection stays active. If `port` differs from `8080`, set `EDITION_PORT` to that number in the new `.env`.
 
-## Restrict the binding before launch
+## Verify the loopback binding before launch
 
-In `compose.yaml`, replace the single `0.0.0.0:${EDITION_PORT:-8080}:8080` port mapping with `127.0.0.1:${EDITION_PORT:-8080}:8080`. The stock Compose file publishes to every interface; restricting it to loopback keeps a local install private on the host. Do not append another mapping. `EDITION_ADDR` controls only the in-container listener; leave it at `:8080`.
+Compose publishes Edition on `127.0.0.1:8080` by default. Keep `EDITION_HOST_IP=127.0.0.1` for this local install and leave the container listener `EDITION_ADDR=:8080`. For an explicitly requested network deployment, complete local account setup first, then set `EDITION_HOST_IP` to the chosen interface address and `EDITION_PORT` to the chosen host port in `.env`, and run `docker compose -p "$project" up -d` to apply the change to the same project.
 
 Verify the effective configuration without emitting secrets. Require `true` before building:
 

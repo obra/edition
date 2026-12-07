@@ -78,7 +78,7 @@ flowchart LR
 
 ## Quick start (Docker Compose)
 
-[Follow the setup tutorial](docs/setup.md) to start a local reader, check `/api/health`, create your account, and subscribe to your first feed. The stock Compose file listens on every host interface (`0.0.0.0`) with first-run account onboarding enabled by default; the tutorial binds it to `127.0.0.1` before first launch and keeps your database in the `edition_data` volume.
+[Follow the setup tutorial](docs/setup.md) to start a local reader, check `/api/health`, create your account, and subscribe to your first feed. Compose publishes Edition on `127.0.0.1:8080` by default, with first-run account onboarding enabled and your database in the `edition_data` volume.
 
 An agent can follow [`llms.txt`](llms.txt) on your behalf. Feed reading and Read It Later work without a LunaRoute key. Add one for Front Page editions, generated story briefings, topic discovery, and Previous Coverage.
 
@@ -90,6 +90,7 @@ See [`.env.example`](.env.example) for the complete list. Key environment variab
 | --- | --- | --- |
 | `EDITION_DB_PATH` | `edition.db` | SQLite database file (`/data/edition.db` under Docker Compose) |
 | `EDITION_ADDR` | `:8080` | HTTP listen address inside the container |
+| `EDITION_HOST_IP` | `127.0.0.1` | Address on the Docker host where Compose publishes Edition. Set it to a specific interface IP for direct network access. |
 | `EDITION_PORT` | `8080` | Host port exposed by `compose.yaml` |
 | `EDITION_AUTH_DISABLED` | `false` | Disable login explicitly (local development or tests only) |
 | `EDITION_PUBLIC_URL` | *(empty)* | Canonical external HTTPS origin for WebAuthn passkeys and device login URIs |
@@ -177,6 +178,8 @@ npm --prefix web run build
 # Build standalone binary with embedded SPA
 make build
 ```
+
+With Docker Compose and jq installed, run `scripts/test-compose-ports.sh` to verify the default and custom host bindings without starting Edition.
 
 ### Marketing site
 

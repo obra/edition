@@ -2,7 +2,9 @@ services:
   edition:
     build: .
     ports:
-      - "0.0.0.0:${EDITION_PORT:-8080}:8080"
+      - target: 8080
+        published: "${EDITION_PORT:-8080}"
+        host_ip: "${EDITION_HOST_IP:-127.0.0.1}"
     environment:
       EDITION_DB_PATH: ${EDITION_DB_PATH:-/data/edition.db}
       EDITION_ADDR: ${EDITION_ADDR:-:8080}
