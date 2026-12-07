@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Edition are documented here. **Settings -> Releases** renders these release notes directly from this file, including offline.
 
+## 2026-12-06: Local OPML import
+
+### Added
+- **Import subscriptions before account setup:** Run `edition import-opml` with a file or piped input to import feed titles and folders locally. First-run account creation stays available to the owner.
+
 ## 2026-12-05: Release notes, Dark mode, and Passkey sign-in
 
 ### Added

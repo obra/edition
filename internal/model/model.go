@@ -476,6 +476,9 @@ type FeedDiscoverer interface {
 	Discover(ctx context.Context, rawURL string) ([]DiscoveredFeed, error)
 }
 
+// MaxOPMLBytes is the input size limit for OPML imports.
+const MaxOPMLBytes = 2 << 20
+
 // OPMLCodec imports and exports feed subscriptions as OPML.
 type OPMLCodec interface {
 	ImportOPML(ctx context.Context, r io.Reader) (int, error)

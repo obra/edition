@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,9 +25,11 @@ import (
 	"github.com/obra/edition/internal/clustering"
 	"github.com/obra/edition/internal/config"
 	"github.com/obra/edition/internal/db"
+	"github.com/obra/edition/internal/feeds"
 	"github.com/obra/edition/internal/importer"
 	"github.com/obra/edition/internal/jobs"
 	"github.com/obra/edition/internal/lunaroute"
+	"github.com/obra/edition/internal/model"
 	"github.com/obra/edition/internal/service"
 )
 
@@ -61,6 +64,8 @@ func runCLI(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "serve":
 		return runServe(args[1:], stderr)
+	case "import-opml":
+		return runImportOPML(args[1:], stdout, stderr)
 	case "import-freshrss":
 		return runImportFreshRSS(args[1:], stdout, stderr)
 	case "cluster-eval":
@@ -84,6 +89,7 @@ func printUsage(w io.Writer) {
 
 Usage:
   edition serve
+  edition import-opml [<file> | -]
   edition import-freshrss --db <snapshot.sqlite> [--cluster-days 30] [--batch-size 2000]
   edition cluster-eval --out <dir> [--days 7] [--embed models] [--deciders models]
                        [--llm model] [--max-articles 0]
@@ -224,6 +230,68 @@ func runServe(args []string, stderr io.Writer) int {
 	defer stop()
 	if err := application.RunServer(ctx); err != nil {
 		fmt.Fprintf(stderr, "edition serve: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+// runImportOPML imports subscriptions directly into the configured local database.
+func runImportOPML(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("import-opml", flag.ContinueOnError)
+	fs.Usage = func() {
+		fmt.Fprintln(stderr, "Usage: edition import-opml [<file> | -] (default: standard input)")
+	}
+	if code, ok := parseFlags(fs, args, stderr); !ok {
+		return code
+	}
+	if fs.NArg() > 1 || (fs.NArg() == 0 && stdinIsTerminal()) {
+		fs.Usage()
+		return 2
+	}
+	source := cliStdin
+	if fs.NArg() == 1 && fs.Arg(0) != "-" {
+		f, err := os.Open(fs.Arg(0))
+		if err != nil {
+			fmt.Fprintln(stderr, "edition import-opml: could not open input file")
+			return 1
+		}
+		defer f.Close()
+		source = f
+	}
+
+	// A decoder can finish after the first root element. Read one byte past
+	// the limit before opening the database so trailing input counts too.
+	document, err := io.ReadAll(io.LimitReader(source, model.MaxOPMLBytes+1))
+	if err != nil {
+		fmt.Fprintln(stderr, "edition import-opml: could not read input")
+		return 1
+	}
+	if len(document) > model.MaxOPMLBytes {
+		fmt.Fprintln(stderr, "edition import-opml: OPML exceeds the 2 MiB input limit")
+		return 1
+	}
+
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintln(stderr, "edition import-opml: invalid Edition configuration")
+		return 1
+	}
+	ctx := context.Background()
+	d, err := openDatabase(ctx, cfg)
+	if err != nil {
+		fmt.Fprintln(stderr, "edition import-opml: could not open or migrate the Edition database")
+		return 1
+	}
+	defer d.Close()
+
+	imported, err := feeds.NewOPMLService(d).ImportOPML(ctx, bytes.NewReader(document))
+	if err != nil {
+		// Codec errors can include subscription URLs and folder names.
+		fmt.Fprintln(stderr, "edition import-opml: import failed; check the OPML document and database write access")
+		return 1
+	}
+	if _, err := fmt.Fprintf(stdout, "{\"imported\":%d}\n", imported); err != nil {
+		fmt.Fprintln(stderr, "edition import-opml: could not write import count")
 		return 1
 	}
 	return 0

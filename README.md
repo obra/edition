@@ -118,6 +118,7 @@ From a fresh checkout, run `npm --prefix web ci` and `make build`. For example:
 
 ```bash
 ./edition serve
+./edition import-opml subscriptions.opml
 ./edition import-freshrss --db /path/to/freshrss.sqlite --cluster-days 30
 ./edition recluster --days 30
 ./edition cluster-eval --out ./eval-report --days 7 --embed emb-qwen3 --deciders djev,pplx-decider-v1.3
@@ -125,6 +126,7 @@ From a fresh checkout, run `npm --prefix web ci` and `make build`. For example:
 ./edition reset-password
 ```
 
+- **`import-opml`** reads subscriptions from a local file or standard input (`-`) into the configured Edition database. Its JSON count includes new and reactivated feeds.
 - **`import-freshrss`**: Imports categories, feeds, articles, read state, and starred favorites from a FreshRSS SQLite database, then enqueues embedding and clustering jobs for recent entries.
 - **`recluster`**: Re-runs story clustering and/or topic discovery across the specified lookback window.
 - **`cluster-eval`**: Benchmarks embedding and decision model combinations against your real imported feeds and writes an HTML comparison report.

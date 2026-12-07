@@ -51,6 +51,16 @@ Expect `127.0.0.1:8080` (or your chosen port). If it prints another address, run
 
 Open `http://127.0.0.1:8080/api/health` in your browser (health checks stay public even when login is enabled). Confirm both `"status":"ok"` and `"db_ok":true`. Zero feeds, articles, and embeddings are normal on a fresh install.
 
+## Optionally import subscriptions before account setup
+
+If you already have an OPML export, import it directly into the running container's database from the Docker host:
+
+```sh
+docker compose exec -T edition edition import-opml - < subscriptions.opml
+```
+
+Use the path to your export in place of `subscriptions.opml`. The input limit is 2 MiB. Edition keeps feed titles and folder membership and prints only a count, such as `{"imported":12}`. The count covers new or reactivated subscriptions. Repeating the import returns zero if those feeds are already active. Edition will poll the imported feeds through its normal schedule.
+
 ## Create your account
 
 Login is enabled by default (`EDITION_AUTH_DISABLED=false`). Open `http://localhost:8080` (using `localhost` lets browsers treat the tab as a Secure Context if you want to add a local passkey right away; `http://127.0.0.1:8080` works for password login).

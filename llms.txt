@@ -66,7 +66,15 @@ Require `true` for both checks. Confirm the SPA loads cleanly at `$base/` and re
 
 Do not submit `/api/auth/setup` with a guessed password or set `EDITION_AUTH_DISABLED=true` unless the human explicitly requests it. Let the human open `http://localhost:$port/` in their own browser (using `localhost` enables local WebAuthn passkey enrollment in a Secure Context) to create their username and password privately, optionally register a passkey, and add their first feed (**Manage feeds → Add feed**) or save their first link (**Saved**).
 
-If the human explicitly asks you to verify feed ingestion with `EDITION_AUTH_DISABLED=true` during setup, get approval first, test with an approved public feed (such as `https://go.dev/blog/feed.atom`), verify `/api/health` reports `.db_ok == true and .feed_count == 1 and .article_count > 0`, and re-enable auth (`EDITION_AUTH_DISABLED=false`) before handoff. Report which optional checks you skipped.
+If the human explicitly requests a single-feed ingestion check with `EDITION_AUTH_DISABLED=true`, do it on the empty reader before importing private subscriptions. Test with an approved public feed (such as `https://go.dev/blog/feed.atom`) and verify `/api/health` reports `.db_ok == true and .feed_count == 1 and .article_count > 0`. Restore `EDITION_AUTH_DISABLED=false`, run `docker compose -p "$project" up -d`, then repeat the `/api/auth/status` check above. Continue only once authentication is enabled and owner setup is required.
+
+If the human supplies an OPML export and requests that you subscribe to those feeds, stream it from the host before handoff. Use the approved file's path in place of `subscriptions.opml`:
+
+```sh
+docker compose -p "$project" exec -T edition edition import-opml - < subscriptions.opml
+```
+
+Report only the JSON count of new or reactivated subscriptions. Keep the OPML file private. Recheck `/api/auth/status` with the same command above to confirm that first-run setup is still required. The import uses the local database and needs no provisioning credential.
 
 ## Hand the reader back
 

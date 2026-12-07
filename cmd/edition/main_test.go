@@ -1360,9 +1360,9 @@ func newFreshRSSSnapshot(t *testing.T) string {
 	return path
 }
 
-// withResetPasswordStdin swaps the CLI input reader and terminal detector used
-// by edition reset-password.
-func withResetPasswordStdin(t *testing.T, input string, terminal bool) {
+// withCLIStdin swaps the CLI input reader and terminal detector used
+// by local maintenance commands.
+func withCLIStdin(t *testing.T, input string, terminal bool) {
 	t.Helper()
 	oldStdin, oldTerminal := cliStdin, stdinIsTerminal
 	cliStdin = strings.NewReader(input)
@@ -1372,10 +1372,106 @@ func withResetPasswordStdin(t *testing.T, input string, terminal bool) {
 	})
 }
 
+func TestImportOPMLCLI(t *testing.T) {
+	d := db.NewTestDB(t)
+	t.Setenv("EDITION_DB_PATH", d.Path())
+	const document = `<opml version="2.0"><body><outline text="Space">
+	  <outline text="Orbital notes" xmlUrl="https://example.org/feeds/orbital" />
+	</outline></body></opml>`
+	path := filepath.Join(t.TempDir(), "subscriptions.opml")
+	if err := os.WriteFile(path, []byte(document), 0600); err != nil {
+		t.Fatal(err)
+	}
+	withCLIStdin(t, document, false)
+
+	for _, tc := range []struct{ input, want string }{
+		{"-", "{\"imported\":1}\n"},
+		{path, "{\"imported\":0}\n"},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := runCLI([]string{"import-opml", tc.input}, &stdout, &stderr); code != 0 || stdout.String() != tc.want || stderr.Len() != 0 {
+			t.Fatalf("import-opml returned %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+		}
+	}
+
+	ctx := context.Background()
+	var title, folder string
+	if err := d.QueryRow(ctx, `
+		SELECT f.title, c.name FROM feeds f JOIN categories c ON c.id = f.category_id
+		WHERE f.url = 'https://example.org/feeds/orbital'`).Scan(&title, &folder); err != nil {
+		t.Fatal(err)
+	}
+	if title != "Orbital notes" || folder != "Space" {
+		t.Errorf("imported title %q in folder %q", title, folder)
+	}
+
+	cfg := testConfig()
+	cfg.AuthDisabled = false
+	cfg.LunaRouteAPIKey = ""
+	application, err := app.New(ctx, cfg, app.WithDB(d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	application.Handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/auth/status", nil))
+	var status api.AuthStatusResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &status); err != nil {
+		t.Fatal(err)
+	}
+	if response.Code != http.StatusOK || !status.AuthEnabled || !status.SetupRequired || status.Authenticated {
+		t.Errorf("unexpected first-run status: %d %+v", response.Code, status)
+	}
+	var tokens int
+	if err := d.QueryRow(ctx, "SELECT COUNT(*) FROM api_tokens").Scan(&tokens); err != nil || tokens != 0 {
+		t.Errorf("expected zero API tokens, got %d, err %v", tokens, err)
+	}
+}
+
+func TestImportOPMLCLIInputSize(t *testing.T) {
+	const opml = `<opml><body><outline text="Sample" xmlUrl="https://example.org/atom" /></body></opml>`
+	// Even when the document ends early, count every byte before importing.
+	atLimit := opml + strings.Repeat(" ", (2<<20)-len(opml))
+	oversized := atLimit + " "
+	path := filepath.Join(t.TempDir(), "oversized.opml")
+	if err := os.WriteFile(path, []byte(oversized), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d := db.NewTestDB(t)
+	t.Setenv("EDITION_DB_PATH", d.Path())
+	for _, input := range []string{"-", path} {
+		withCLIStdin(t, oversized, false)
+		var stdout, stderr bytes.Buffer
+		if code := runCLI([]string{"import-opml", input}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "2 MiB") {
+			t.Fatalf("expected size error, got %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+		}
+	}
+
+	// A successful import at the boundary also proves neither prior invocation
+	// partially inserted the subscription.
+	withCLIStdin(t, atLimit, false)
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"import-opml"}, &stdout, &stderr); code != 0 || stdout.String() != "{\"imported\":1}\n" || stderr.Len() != 0 {
+		t.Fatalf("import at limit returned %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
+func TestImportOPMLCLIInvalidDocument(t *testing.T) {
+	d := db.NewTestDB(t)
+	t.Setenv("EDITION_DB_PATH", d.Path())
+	withCLIStdin(t, "<private-feed-name />", false)
+	var stdout, stderr bytes.Buffer
+	if code := runCLI([]string{"import-opml", "-"}, &stdout, &stderr); code != 1 || stdout.Len() != 0 || stderr.Len() == 0 {
+		t.Fatalf("expected import failure, got %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+	if strings.Contains(stderr.String(), "private-feed-name") {
+		t.Error("import error exposed document contents")
+	}
+}
+
 func TestResetPasswordCLIEmptyDatabase(t *testing.T) {
 	d := db.NewTestDB(t)
 	t.Setenv("EDITION_DB_PATH", d.Path())
-	withResetPasswordStdin(t, "brand new password\n", false)
+	withCLIStdin(t, "brand new password\n", false)
 
 	var stdout, stderr bytes.Buffer
 	if code := runCLI([]string{"reset-password", "--password-stdin"}, &stdout, &stderr); code != 1 {
@@ -1390,7 +1486,7 @@ func TestResetPasswordCLIEmptyDatabase(t *testing.T) {
 func TestResetPasswordCLIRequiresStdinFlagWhenNotTerminal(t *testing.T) {
 	d := db.NewTestDB(t)
 	t.Setenv("EDITION_DB_PATH", d.Path())
-	withResetPasswordStdin(t, "", false)
+	withCLIStdin(t, "", false)
 
 	var stdout, stderr bytes.Buffer
 	if code := runCLI([]string{"reset-password"}, &stdout, &stderr); code != 2 {
@@ -1413,7 +1509,7 @@ func TestResetPasswordCLIUpdatesPassword(t *testing.T) {
 	}
 
 	const newPassword = "brand new password 456"
-	withResetPasswordStdin(t, newPassword+"\n", false)
+	withCLIStdin(t, newPassword+"\n", false)
 
 	var stdout, stderr bytes.Buffer
 	if code := runCLI([]string{"reset-password", "--password-stdin"}, &stdout, &stderr); code != 0 {
@@ -1494,7 +1590,7 @@ func TestResetPasswordCLITerminalReadsHiddenPassword(t *testing.T) {
 func TestResetPasswordCLIUnknownUsername(t *testing.T) {
 	d := db.NewTestDB(t)
 	t.Setenv("EDITION_DB_PATH", d.Path())
-	withResetPasswordStdin(t, "brand new password\n", false)
+	withCLIStdin(t, "brand new password\n", false)
 
 	var stdout, stderr bytes.Buffer
 	if code := runCLI([]string{"reset-password", "--username", "ghost", "--password-stdin"}, &stdout, &stderr); code != 1 {
@@ -1522,7 +1618,7 @@ func TestResetPasswordCLIAmbiguousUser(t *testing.T) {
 		`INSERT INTO users (username, password_hash) VALUES ('other', 'x')`); err != nil {
 		t.Fatalf("insert second user: %v", err)
 	}
-	withResetPasswordStdin(t, "brand new password\n", false)
+	withCLIStdin(t, "brand new password\n", false)
 
 	var stdout, stderr bytes.Buffer
 	if code := runCLI([]string{"reset-password", "--password-stdin"}, &stdout, &stderr); code != 2 {

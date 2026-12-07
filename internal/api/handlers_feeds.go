@@ -6,11 +6,9 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/obra/edition/internal/model"
 	"github.com/obra/edition/internal/service"
 )
-
-// maxOPMLBodyBytes bounds raw and multipart OPML uploads.
-const maxOPMLBodyBytes = 2 << 20
 
 // listFeeds returns every subscribed feed.
 func (h *handlers) listFeeds(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +105,7 @@ func (h *handlers) deleteFeed(w http.ResponseWriter, r *http.Request) {
 // importOPML accepts either a multipart upload in the "file" part or a raw
 // OPML XML body.
 func (h *handlers) importOPML(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxOPMLBodyBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, model.MaxOPMLBytes)
 
 	var source io.Reader = r.Body
 	if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {
