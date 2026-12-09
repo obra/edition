@@ -4,6 +4,22 @@ interface IconProps {
   className?: string
 }
 
+export function IconClose({ className = 'h-3.5 w-3.5' }: IconProps): JSX.Element {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.65"
+      strokeLinecap="round"
+      className={className}
+    >
+      <path d="M4 4l8 8M12 4l-8 8" />
+    </svg>
+  )
+}
+
 export function IconPlus({ className = 'h-3.5 w-3.5' }: IconProps): JSX.Element {
   return (
     <svg

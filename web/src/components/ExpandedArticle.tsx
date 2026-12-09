@@ -1,4 +1,5 @@
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { ImageViewer } from './ImageViewer'
 import type { Article, StoryVoicesSummary } from '../api/types'
 import { sanitizeHtml } from '../lib/sanitizeHtml'
 import { safeExternalUrl } from '../lib/url'
@@ -76,6 +77,8 @@ export function ExpandedArticle({
   const [noteEditing, setNoteEditing] = useState(false)
   const [noteDraft, setNoteDraft] = useState(article.note ?? '')
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [viewerImage, setViewerImage] = useState<HTMLImageElement | null>(null)
+  const proseRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     setNoteDraft(article.note ?? '')
@@ -96,6 +99,13 @@ export function ExpandedArticle({
       : (article.content_html ?? ''),
   )
   const hasContent = html.trim().length > 0
+  useEffect(() => {
+    proseRef.current?.querySelectorAll('img').forEach((img) => {
+      img.tabIndex = 0
+      img.setAttribute('role', 'button')
+      img.setAttribute('aria-label', img.alt || 'Open image')
+    })
+  }, [html])
   const externalUrl = safeExternalUrl(article.url)
   const cleanAuthor = article.author
     ? article.author
@@ -250,7 +260,22 @@ export function ExpandedArticle({
 
         {hasContent ? (
           <div
-            className="edition-prose mt-4 max-w-[65ch]"
+            ref={proseRef}
+            className="edition-prose edition-article-prose mt-4 max-w-[65ch]"
+            onClick={(event) => {
+              if (event.target instanceof HTMLImageElement) {
+                event.preventDefault()
+                event.stopPropagation()
+                setViewerImage(event.target)
+              }
+            }}
+            onKeyDown={(event) => {
+              if (event.target instanceof HTMLImageElement && (event.key === 'Enter' || event.key === ' ')) {
+                event.preventDefault()
+                event.stopPropagation()
+                setViewerImage(event.target)
+              }
+            }}
             dangerouslySetInnerHTML={{ __html: html }}
           />
         ) : (
@@ -330,6 +355,7 @@ export function ExpandedArticle({
         </div>
         {actionError ? <p role="alert" className="mt-2 text-[13px] text-crimson">{actionError}</p> : null}
       </article>
+      {viewerImage && <ImageViewer image={viewerImage} onClose={() => setViewerImage(null)} />}
     </div>
   )
 }
