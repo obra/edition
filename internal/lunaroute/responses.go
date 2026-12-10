@@ -3,7 +3,6 @@ package lunaroute
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 )
 
@@ -43,7 +42,7 @@ func (c *Client) GenerateJSON(ctx context.Context, model, instructions, input st
 
 	var resp responsesResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
-		return fmt.Errorf("lunaroute: decode /responses response: %w", err)
+		return c.errorf("decode /responses response: %w", err)
 	}
 
 	var text strings.Builder
@@ -61,12 +60,12 @@ func (c *Client) GenerateJSON(ctx context.Context, model, instructions, input st
 	payload := []byte(stripJSONFence(strings.TrimSpace(text.String())))
 	if out == nil {
 		if !json.Valid(payload) {
-			return fmt.Errorf("lunaroute: model response is not valid JSON")
+			return c.errorf("model response is not valid JSON")
 		}
 		return nil
 	}
 	if err := json.Unmarshal(payload, out); err != nil {
-		return fmt.Errorf("lunaroute: decode model JSON: %w", err)
+		return c.errorf("decode model JSON: %w", err)
 	}
 	return nil
 }

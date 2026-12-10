@@ -41,6 +41,9 @@ type Client struct {
 	httpClient *http.Client
 	// sem bounds in-flight HTTP requests; tests in this package may resize it.
 	sem chan struct{}
+	// label prefixes every error this client returns, so a failure names the
+	// provider that produced it.
+	label string
 }
 
 // NewClient returns a client for baseURL, which must include the API version
@@ -55,7 +58,19 @@ func NewClient(baseURL, apiKey string, httpClient *http.Client) *Client {
 		apiKey:     apiKey,
 		httpClient: httpClient,
 		sem:        make(chan struct{}, defaultMaxConcurrent),
+		label:      "lunaroute",
 	}
+}
+
+// SetProviderLabel sets the provider name used as the error prefix, for
+// example "ollama". Call it before the client is shared.
+func (c *Client) SetProviderLabel(label string) {
+	c.label = label
+}
+
+// errorf builds an error prefixed with the client's provider label.
+func (c *Client) errorf(format string, args ...any) error {
+	return fmt.Errorf(c.label+": "+format, args...)
 }
 
 // SetMaxConcurrent bounds the client's in-flight HTTP requests to n (at least
@@ -72,7 +87,7 @@ func (c *Client) SetMaxConcurrent(n int) {
 func (c *Client) do(ctx context.Context, path string, payload any) ([]byte, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return nil, fmt.Errorf("lunaroute: encode %s request: %w", path, err)
+		return nil, c.errorf("encode %s request: %w", path, err)
 	}
 	url := c.baseURL + path
 
@@ -86,7 +101,7 @@ func (c *Client) do(ctx context.Context, path string, payload any) ([]byte, erro
 			return respBody, nil
 		}
 
-		apiErr := apiError(url, status, respBody)
+		apiErr := c.apiError(url, status, respBody)
 		if !isRetryableStatus(status) || isQuotaExhausted(status, respBody) {
 			return nil, apiErr
 		}
@@ -117,7 +132,7 @@ func (c *Client) postJSON(ctx context.Context, path string, request, response an
 		return err
 	}
 	if err := json.Unmarshal(body, response); err != nil {
-		return fmt.Errorf("lunaroute: decode %s response: %w", path, err)
+		return c.errorf("decode %s response: %w", path, err)
 	}
 	return nil
 }
@@ -133,7 +148,7 @@ func (c *Client) send(ctx context.Context, url string, body []byte) (int, http.H
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("lunaroute: build POST %s: %w", url, err)
+		return 0, nil, nil, c.errorf("build POST %s: %w", url, err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if c.apiKey != "" {
@@ -142,13 +157,13 @@ func (c *Client) send(ctx context.Context, url string, body []byte) (int, http.H
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("lunaroute: POST %s: %w", url, err)
+		return 0, nil, nil, c.errorf("POST %s: %w", url, err)
 	}
 	defer resp.Body.Close()
 
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("lunaroute: read POST %s response: %w", url, err)
+		return 0, nil, nil, c.errorf("read POST %s response: %w", url, err)
 	}
 	return resp.StatusCode, resp.Header, respBody, nil
 }
@@ -156,16 +171,16 @@ func (c *Client) send(ctx context.Context, url string, body []byte) (int, http.H
 // apiError describes a failed response. Access and plan failures name their
 // class so operators can tell them from outages, and quota bodies are not
 // echoed because providers put the account name in them.
-func apiError(url string, status int, body []byte) error {
+func (c *Client) apiError(url string, status int, body []byte) error {
 	switch {
 	case isQuotaExhausted(status, body):
-		return fmt.Errorf("lunaroute: POST %s: HTTP %d: usage limit reached (quota exhausted; not retried)", url, status)
+		return c.errorf("POST %s: HTTP %d: usage limit reached (quota exhausted; not retried)", url, status)
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
-		return fmt.Errorf("lunaroute: POST %s: HTTP %d: access denied, check the API key and plan: %s", url, status, errorBodySnippet(body))
+		return c.errorf("POST %s: HTTP %d: access denied, check the API key and plan: %s", url, status, errorBodySnippet(body))
 	case status == http.StatusPaymentRequired:
-		return fmt.Errorf("lunaroute: POST %s: HTTP %d: plan or payment required: %s", url, status, errorBodySnippet(body))
+		return c.errorf("POST %s: HTTP %d: plan or payment required: %s", url, status, errorBodySnippet(body))
 	default:
-		return fmt.Errorf("lunaroute: POST %s: HTTP %d: %s", url, status, errorBodySnippet(body))
+		return c.errorf("POST %s: HTTP %d: %s", url, status, errorBodySnippet(body))
 	}
 }
 

@@ -42,6 +42,7 @@ func newRoleClient(endpoint config.AIEndpoint, httpClient *http.Client) *lunarou
 	client := lunaroute.NewClient(endpoint.BaseURL, endpoint.APIKey, httpClient)
 	if endpoint.Provider == config.ProviderOllama {
 		client.SetMaxConcurrent(ollamaMaxConcurrent)
+		client.SetProviderLabel(config.ProviderOllama)
 	}
 	return client
 }

@@ -2,7 +2,6 @@ package lunaroute
 
 import (
 	"context"
-	"fmt"
 	"strings"
 )
 
@@ -49,7 +48,7 @@ func (c *Client) Embed(ctx context.Context, model string, texts []string) ([][]f
 	}
 
 	if len(resp.Data) != len(texts) {
-		return nil, fmt.Errorf("lunaroute: embeddings response has %d vectors for %d inputs", len(resp.Data), len(texts))
+		return nil, c.errorf("embeddings response has %d vectors for %d inputs", len(resp.Data), len(texts))
 	}
 
 	vectors := make([][]float32, len(texts))
@@ -57,19 +56,19 @@ func (c *Client) Embed(ctx context.Context, model string, texts []string) ([][]f
 	dimensions := 0
 	for _, item := range resp.Data {
 		if item.Index < 0 || item.Index >= len(texts) {
-			return nil, fmt.Errorf("lunaroute: embeddings response index %d out of range for %d inputs", item.Index, len(texts))
+			return nil, c.errorf("embeddings response index %d out of range for %d inputs", item.Index, len(texts))
 		}
 		if seen[item.Index] {
-			return nil, fmt.Errorf("lunaroute: embeddings response repeats index %d", item.Index)
+			return nil, c.errorf("embeddings response repeats index %d", item.Index)
 		}
 		seen[item.Index] = true
 		if len(item.Embedding) == 0 {
-			return nil, fmt.Errorf("lunaroute: embeddings response index %d has an empty vector", item.Index)
+			return nil, c.errorf("embeddings response index %d has an empty vector", item.Index)
 		}
 		if dimensions == 0 {
 			dimensions = len(item.Embedding)
 		} else if len(item.Embedding) != dimensions {
-			return nil, fmt.Errorf("lunaroute: embeddings response index %d has dimension %d, want %d", item.Index, len(item.Embedding), dimensions)
+			return nil, c.errorf("embeddings response index %d has dimension %d, want %d", item.Index, len(item.Embedding), dimensions)
 		}
 		vectors[item.Index] = item.Embedding
 	}
