@@ -3,7 +3,6 @@ package lunaroute
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 )
 
@@ -64,16 +63,19 @@ func (c *Client) decideQuestions(ctx context.Context, model, state string, promp
 	for key := range prompts {
 		raw, ok := resp.Answers[key]
 		if !ok {
-			return nil, fmt.Errorf("lunaroute: systemone response missing answer for %q", key)
+			return nil, c.errorf("systemone response missing answer for %q", key)
 		}
 		var answer struct {
 			NOUL *float64 `json:"noul"`
 		}
 		if err := json.Unmarshal(raw, &answer); err != nil {
-			return nil, fmt.Errorf("lunaroute: systemone answer for %q is invalid: %w", key, err)
+			return nil, c.errorf("systemone answer for %q is invalid: %w", key, err)
 		}
 		if answer.NOUL == nil {
-			return nil, fmt.Errorf("lunaroute: systemone answer for %q has no noul value", key)
+			return nil, c.errorf("systemone answer for %q has no noul value", key)
+		}
+		if *answer.NOUL < 0 || *answer.NOUL > 1 {
+			return nil, c.errorf("systemone answer for %q has noul %v outside [0, 1]", key, *answer.NOUL)
 		}
 		probabilities[key] = *answer.NOUL
 	}
@@ -96,18 +98,18 @@ func (c *Client) decideFields(ctx context.Context, model, state string, prompts 
 	for key := range prompts {
 		raw, ok := resp.Answers[key]
 		if !ok {
-			return nil, fmt.Errorf("lunaroute: systemone response missing answer for %q", key)
+			return nil, c.errorf("systemone response missing answer for %q", key)
 		}
 		var answer struct {
 			Value      json.RawMessage `json:"value"`
 			Confidence *float64        `json:"confidence"`
 		}
 		if err := json.Unmarshal(raw, &answer); err != nil {
-			return nil, fmt.Errorf("lunaroute: systemone answer for %q is invalid: %w", key, err)
+			return nil, c.errorf("systemone answer for %q is invalid: %w", key, err)
 		}
 		trimmedVal := strings.TrimSpace(string(answer.Value))
 		if trimmedVal == "" {
-			return nil, fmt.Errorf("lunaroute: systemone answer for %q is missing value", key)
+			return nil, c.errorf("systemone answer for %q is missing value", key)
 		}
 		// clairic-flash is an extraction model and emits explicit JSON null
 		// when a boolean assertion is unsupported by the state.
@@ -117,10 +119,10 @@ func (c *Client) decideFields(ctx context.Context, model, state string, prompts 
 		}
 		var boolVal bool
 		if err := json.Unmarshal(answer.Value, &boolVal); err != nil {
-			return nil, fmt.Errorf("lunaroute: systemone answer for %q has non-boolean value %s: %w", key, trimmedVal, err)
+			return nil, c.errorf("systemone answer for %q has non-boolean value %s: %w", key, trimmedVal, err)
 		}
 		if answer.Confidence == nil {
-			return nil, fmt.Errorf("lunaroute: systemone answer for %q is missing confidence", key)
+			return nil, c.errorf("systemone answer for %q is missing confidence", key)
 		}
 		if boolVal {
 			probabilities[key] = *answer.Confidence

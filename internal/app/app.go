@@ -19,7 +19,6 @@ import (
 	"github.com/obra/edition/internal/db"
 	"github.com/obra/edition/internal/feeds"
 	"github.com/obra/edition/internal/jobs"
-	"github.com/obra/edition/internal/lunaroute"
 	"github.com/obra/edition/internal/model"
 	"github.com/obra/edition/internal/ranking"
 	"github.com/obra/edition/internal/service"
@@ -85,7 +84,6 @@ type App struct {
 	Hydrator         *feeds.Hydrator
 	Discoverer       *feeds.Discoverer
 	OPML             *feeds.OPMLService
-	LunaRoute        *lunaroute.Client
 	Embedder         *clustering.ArticleEmbedder
 	Clusterer        *clustering.StoryClusterer
 	Overviewer       *clustering.OverviewGenerator
@@ -141,8 +139,8 @@ func WithBlueskyOptions(opts social.BlueskyOptions) Option {
 	return func(o *options) { o.blueskyOpts = opts }
 }
 
-// WithLunaRouteClients replaces the LunaRoute-backed AI clients. Any nil
-// client falls back to the LunaRoute client.
+// WithLunaRouteClients replaces the configured AI clients. Any nil client
+// falls back to the client built from the configuration.
 func WithLunaRouteClients(embedder model.Embedder, decider model.Decider, llm model.TextGenerator) Option {
 	return func(o *options) {
 		o.embedder = embedder
@@ -186,23 +184,22 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (*App, error) {
 		httpClient = feeds.NewSafeHTTPClient(feedHTTPTimeout, cfg.AllowPrivateFeeds)
 	}
 
-	baseURL := o.baseURL
-	if baseURL == "" {
-		baseURL = cfg.LunaRouteBaseURL
+	if o.baseURL != "" {
+		cfg = withLunaRouteBaseURL(cfg, o.baseURL)
 	}
-	lunarouteClient := lunaroute.NewClient(baseURL, cfg.LunaRouteAPIKey, o.httpClient)
+	aiClients := NewAIClients(cfg, o.httpClient)
 
 	embedder := o.embedder
 	if embedder == nil {
-		embedder = lunarouteClient
+		embedder = aiClients.Embedder
 	}
 	decider := o.decider
 	if decider == nil {
-		decider = lunarouteClient
+		decider = aiClients.Decider
 	}
 	llm := o.llm
 	if llm == nil {
-		llm = lunarouteClient
+		llm = aiClients.LLM
 	}
 
 	queue := jobs.NewQueue(d)
@@ -235,7 +232,7 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (*App, error) {
 	}).WithEmbedder(embedder).WithPromptResolver(promptService)
 	ranker := ranking.NewRanker(d, cfg.EmbedModel, cfg.DimThreshold)
 
-	aiReady := cfg.LunaRouteAPIKey != "" || (o.embedder != nil && o.decider != nil && o.llm != nil)
+	aiReady := cfg.AIReady() || (o.embedder != nil && o.decider != nil && o.llm != nil)
 	// Coverage only talks to the embedding and decider models when AI is
 	// configured; otherwise interactive lookups fall back to stored vectors.
 	var coverageEmbedder model.Embedder
@@ -354,7 +351,6 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (*App, error) {
 		Hydrator:         hydrator,
 		Discoverer:       discoverer,
 		OPML:             opml,
-		LunaRoute:        lunarouteClient,
 		Embedder:         articleEmbedder,
 		Clusterer:        clusterer,
 		Overviewer:       overviewer,
@@ -673,7 +669,7 @@ func editionEmptyContent(err error) bool {
 }
 
 // registerAIHandler installs an AI-backed handler that no-ops when the app has
-// no LunaRoute credentials. Jobs left over from an import or from a server
+// no AI provider configured. Jobs left over from an import or from a server
 // that previously had a key then finish cleanly instead of dead-lettering.
 func (a *App) registerAIHandler(kind string, fn func(ctx context.Context, payload []byte) error) {
 	a.Queue.Register(kind, func(ctx context.Context, payload []byte) error {
@@ -743,7 +739,8 @@ func (a *App) RunServer(ctx context.Context) error {
 	}()
 
 	if !a.aiReady {
-		slog.Warn("AI jobs are disabled: set LUNAROUTE_API_KEY to run embedding, clustering, and topic jobs")
+		slog.Warn("AI jobs are disabled: set LUNAROUTE_API_KEY, or choose a provider for each AI role, to run embedding, clustering, and topic jobs",
+			"missing_roles", strings.Join(a.Cfg.MissingAIRoles(), ", "))
 	}
 
 	wg.Add(1)
@@ -1161,4 +1158,15 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	case <-timer.C:
 		return true
 	}
+}
+
+// withLunaRouteBaseURL points every LunaRoute role at baseURL.
+func withLunaRouteBaseURL(cfg config.Config, baseURL string) config.Config {
+	cfg.LunaRouteBaseURL = baseURL
+	for _, endpoint := range []*config.AIEndpoint{&cfg.EmbedEndpoint, &cfg.DeciderEndpoint, &cfg.LLMEndpoint} {
+		if endpoint.Provider == config.ProviderLunaRoute {
+			endpoint.BaseURL = baseURL
+		}
+	}
+	return cfg
 }

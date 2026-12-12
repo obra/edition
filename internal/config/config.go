@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -23,6 +24,9 @@ type Config struct {
 	RPOrigins            []string
 	LunaRouteBaseURL     string
 	LunaRouteAPIKey      string
+	EmbedEndpoint        AIEndpoint
+	DeciderEndpoint      AIEndpoint
+	LLMEndpoint          AIEndpoint
 	EmbedModel           string
 	DeciderModel         string
 	LLMModel             string
@@ -45,7 +49,73 @@ const (
 	defaultDeciderModel     = "pplx-decider-v1.3"
 	defaultLLMModel         = "deepseek-4.1-flash-background"
 	defaultTimezone         = "UTC"
+	defaultOllamaBaseURL    = "http://localhost:11434/v1"
 )
+
+// AI provider names accepted by EDITION_{EMBED,DECIDER,LLM}_PROVIDER.
+const (
+	ProviderLunaRoute = "lunaroute"
+	ProviderOllama    = "ollama"
+)
+
+// OllamaEmbedPrefix namespaces embedding vectors produced through the Ollama
+// provider. EmbedModel carries it so stored vectors from different providers
+// never share a vector space; the Ollama client strips it before each call.
+const OllamaEmbedPrefix = ProviderOllama + "/"
+
+// AIEndpoint is where one AI role (embeddings, decisions, or text generation)
+// sends its requests. Every provider speaks the same /embeddings, /systemone,
+// and /responses request shapes.
+type AIEndpoint struct {
+	Provider string
+	BaseURL  string
+	APIKey   string
+}
+
+// Ready reports whether the role can make requests. LunaRoute needs an API
+// key; an Ollama endpoint was chosen explicitly and a local server needs none.
+func (e AIEndpoint) Ready() bool {
+	return e.Provider == ProviderOllama || e.APIKey != ""
+}
+
+// AIEndpoints returns the embeddings, decision, and text-generation
+// endpoints. A role left unset, as in a Config built without Load, uses
+// LunaRoute with LunaRouteBaseURL and LunaRouteAPIKey.
+func (c Config) AIEndpoints() (embed, decider, llm AIEndpoint) {
+	legacy := AIEndpoint{Provider: ProviderLunaRoute, BaseURL: c.LunaRouteBaseURL, APIKey: c.LunaRouteAPIKey}
+	resolve := func(e AIEndpoint) AIEndpoint {
+		if e.Provider == "" {
+			return legacy
+		}
+		return e
+	}
+	return resolve(c.EmbedEndpoint), resolve(c.DeciderEndpoint), resolve(c.LLMEndpoint)
+}
+
+// AIReady reports whether every AI role can make requests. When it is false
+// Edition runs in feed-only mode.
+func (c Config) AIReady() bool {
+	return len(c.MissingAIRoles()) == 0
+}
+
+// MissingAIRoles names the roles that are not ready, for operator messages.
+func (c Config) MissingAIRoles() []string {
+	embed, decider, llm := c.AIEndpoints()
+	var missing []string
+	for _, role := range []struct {
+		name     string
+		endpoint AIEndpoint
+	}{
+		{"embeddings", embed},
+		{"decisions", decider},
+		{"text generation", llm},
+	} {
+		if !role.endpoint.Ready() {
+			missing = append(missing, role.name)
+		}
+	}
+	return missing
+}
 
 // Load reads the configuration from the environment.
 func Load() (Config, error) {
@@ -68,6 +138,19 @@ func Load() (Config, error) {
 	}
 
 	var err error
+	if cfg.EmbedEndpoint, err = loadAIEndpoint(cfg, "EMBED"); err != nil {
+		return Config{}, err
+	}
+	if cfg.DeciderEndpoint, err = loadAIEndpoint(cfg, "DECIDER"); err != nil {
+		return Config{}, err
+	}
+	if cfg.LLMEndpoint, err = loadAIEndpoint(cfg, "LLM"); err != nil {
+		return Config{}, err
+	}
+	if cfg.EmbedEndpoint.Provider == ProviderOllama && !strings.HasPrefix(cfg.EmbedModel, OllamaEmbedPrefix) {
+		cfg.EmbedModel = OllamaEmbedPrefix + cfg.EmbedModel
+	}
+
 	if cfg.AuthDisabled, err = boolEnv("EDITION_AUTH_DISABLED", false); err != nil {
 		return Config{}, err
 	}
@@ -97,6 +180,53 @@ func Load() (Config, error) {
 	}
 
 	return cfg, nil
+}
+
+// loadAIEndpoint reads EDITION_<role>_PROVIDER, _BASE_URL, and _API_KEY.
+// LunaRoute roles fall back to LUNAROUTE_BASE_URL and LUNAROUTE_API_KEY, so
+// existing installs behave exactly as before. Ollama roles default to a local
+// server and OLLAMA_API_KEY, and must name their model explicitly because the
+// default model names are LunaRoute's.
+func loadAIEndpoint(cfg Config, role string) (AIEndpoint, error) {
+	prefix := "EDITION_" + role + "_"
+	provider := strings.ToLower(strings.TrimSpace(os.Getenv(prefix + "PROVIDER")))
+	if provider == "" {
+		provider = ProviderLunaRoute
+	}
+	endpoint := AIEndpoint{
+		Provider: provider,
+		BaseURL:  strings.TrimRight(os.Getenv(prefix+"BASE_URL"), "/"),
+		APIKey:   os.Getenv(prefix + "API_KEY"),
+	}
+	switch provider {
+	case ProviderLunaRoute:
+		if endpoint.BaseURL == "" {
+			endpoint.BaseURL = cfg.LunaRouteBaseURL
+		}
+		if endpoint.APIKey == "" {
+			endpoint.APIKey = cfg.LunaRouteAPIKey
+		}
+	case ProviderOllama:
+		if strings.TrimSpace(os.Getenv(prefix+"MODEL")) == "" {
+			return AIEndpoint{}, fmt.Errorf("%sMODEL is required when %sPROVIDER is %q", prefix, prefix, provider)
+		}
+		if endpoint.BaseURL == "" {
+			endpoint.BaseURL = defaultOllamaBaseURL
+		}
+		if endpoint.APIKey == "" {
+			endpoint.APIKey = os.Getenv("OLLAMA_API_KEY")
+		}
+		parsed, err := url.Parse(endpoint.BaseURL)
+		if err != nil || parsed.Host == "" {
+			return AIEndpoint{}, fmt.Errorf("%sBASE_URL %q is not an absolute URL", prefix, endpoint.BaseURL)
+		}
+		if endpoint.APIKey == "" && strings.EqualFold(parsed.Hostname(), "ollama.com") {
+			return AIEndpoint{}, fmt.Errorf("%sAPI_KEY or OLLAMA_API_KEY is required for %s", prefix, endpoint.BaseURL)
+		}
+	default:
+		return AIEndpoint{}, fmt.Errorf("%sPROVIDER: unknown provider %q (want %q or %q)", prefix, provider, ProviderLunaRoute, ProviderOllama)
+	}
+	return endpoint, nil
 }
 
 func stringEnv(key, fallback string) string {

@@ -1,0 +1,73 @@
+# AI providers
+
+Edition uses three AI roles:
+
+| Role | Used for | Request |
+| --- | --- | --- |
+| Embeddings | Article vectors, story candidates, ranking, coverage | `POST {base}/embeddings` |
+| Decisions | Same-story and topic checks | `POST {base}/systemone` (`noul` questions) |
+| Text generation | Story overviews, edition briefs, topic naming | `POST {base}/responses`, JSON in the reply |
+
+By default all three use LunaRoute with `LUNAROUTE_BASE_URL` and `LUNAROUTE_API_KEY`. Nothing changes for existing installs. Leave every AI setting empty to run feed-only.
+
+Each role can choose its provider separately:
+
+| Variable | Values | Default |
+| --- | --- | --- |
+| `EDITION_<ROLE>_PROVIDER` | `lunaroute`, `ollama` | `lunaroute` |
+| `EDITION_<ROLE>_BASE_URL` | URL ending in `/v1` | LunaRoute: `LUNAROUTE_BASE_URL`. Ollama: `http://localhost:11434/v1` |
+| `EDITION_<ROLE>_API_KEY` | key | LunaRoute: `LUNAROUTE_API_KEY`. Ollama: `OLLAMA_API_KEY` |
+| `EDITION_<ROLE>_MODEL` | model name | Required for Ollama roles |
+
+`<ROLE>` is `EMBED`, `DECIDER`, or `LLM`. AI jobs run only when every role is ready. A LunaRoute role needs a key. An Ollama role needs a model, plus a key when it points at `ollama.com`.
+
+## Example: local embeddings, hosted decisions and briefs
+
+```bash
+# Embeddings on this machine
+ollama pull embeddinggemma-2:270m
+EDITION_EMBED_PROVIDER=ollama
+EDITION_EMBED_MODEL=embeddinggemma-2:270m
+# In Docker Compose, reach the host's Ollama:
+EDITION_EMBED_BASE_URL=http://host.docker.internal:11434/v1
+
+# Decisions and generation on Ollama's cloud
+OLLAMA_API_KEY=...            # from ollama.com/settings/keys
+EDITION_DECIDER_PROVIDER=ollama
+EDITION_DECIDER_BASE_URL=https://ollama.com/v1
+EDITION_DECIDER_MODEL=clef
+EDITION_LLM_PROVIDER=ollama
+EDITION_LLM_BASE_URL=https://ollama.com/v1
+EDITION_LLM_MODEL=glm-5.3-flash
+```
+
+Any role can stay on LunaRoute. For example, set only the `EMBED` variables to keep vectors local while LunaRoute handles the rest.
+
+Ollama listens on `127.0.0.1:11434` by default. Docker Desktop forwards `host.docker.internal` to it. On Linux, `compose.yaml` maps `host.docker.internal` to the host gateway, and Ollama must also listen on the Docker bridge (`OLLAMA_HOST=172.17.0.1`). Do not bind Ollama to `0.0.0.0` on an untrusted network; it has no authentication.
+
+Hosted models through a local Ollama (for example `clef:cloud` at `http://localhost:11434/v1`) also work once you run `ollama signin`. Clef in Ollama's cloud needs Ollama 0.40.6 or later.
+
+## Privacy boundary
+
+- A local embeddings server keeps article text on your machine.
+- Decisions send article titles and excerpts to the decision provider. Text generation sends titles, excerpts, and cluster context to the generation provider. With a hosted provider, that text leaves your machine.
+- Edition does not log API keys or full request text. Error messages include the endpoint URL, the HTTP status, and at most 200 characters of the provider's error body. Usage-limit errors omit the body because providers put the account name in it.
+
+## Vector spaces
+
+Vectors are stored under the embedding model's name. With the Ollama provider the stored name is `ollama/<model>` (for example `ollama/embeddinggemma-2:270m`), so vectors from different providers or models never mix. Switching models starts a new vector space. The background backfill (`EDITION_EMBED_BACKFILL`) or `edition embed-backfill` fills it. Old vectors stay in the database.
+
+A new embedding model changes similarity scores. `EDITION_STORY_SIM_THRESHOLD` only selects candidates for the decision model, but check clusters after switching, and use `edition cluster-eval` to compare models before relying on the LunaRoute thresholds.
+
+## Rate limits and failures
+
+- HTTP 429, 502, 503, and 504 are retried up to five attempts with jittered backoff. A `Retry-After` up to 60 seconds is honoured; a longer one fails the call at once.
+- A 429 that reports a usage limit or quota is not retried.
+- 401 and 403 are reported as access denied, and 402 as a plan or payment problem. None of them is retried.
+- Ollama roles send at most two requests at a time each. LunaRoute roles send up to eight.
+- Failed jobs retry through Edition's job queue. Generation keeps its existing validation: empty or invalid JSON is an error, never stored.
+- Ollama's cloud does not enforce JSON output, so Edition asks for JSON in the prompt and validates the reply. In testing, `glm-5.3-flash` occasionally answered a topic brief in plain Markdown (2 of 24 calls). Edition retries that brief once, then skips the topic for that edition; the next edition tries again.
+
+## Rollback
+
+Unset the `EDITION_<ROLE>_*` variables (or set the provider to `lunaroute`) and restart. The LunaRoute vectors are still stored, so ranking and clustering resume where they stopped. Articles fetched while Ollama was active are embedded by the background backfill.
