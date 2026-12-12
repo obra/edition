@@ -21,6 +21,7 @@ type Config struct {
 	PublicURL            string
 	RPID                 string
 	RPOrigins            []string
+	OIDC                 OIDCConfig
 	LunaRouteBaseURL     string
 	LunaRouteAPIKey      string
 	EmbedModel           string
@@ -46,6 +47,72 @@ const (
 	defaultLLMModel         = "deepseek-4.1-flash-background"
 	defaultTimezone         = "UTC"
 )
+
+// OIDCConfig configures optional OpenID Connect sign-in. It is enabled when
+// Issuer is set.
+type OIDCConfig struct {
+	Issuer        string
+	ClientID      string
+	ClientSecret  string
+	RedirectURL   string
+	Scopes        []string
+	UsernameClaim string
+	AllowedUsers  []string
+	ProviderName  string
+	Only          bool
+}
+
+// Enabled reports whether OIDC sign-in is configured.
+func (c OIDCConfig) Enabled() bool { return c.Issuer != "" }
+
+const (
+	oidcCallbackPath         = "/api/auth/oidc/callback"
+	defaultOIDCUsernameClaim = "preferred_username"
+	defaultOIDCProviderName  = "SSO"
+)
+
+var defaultOIDCScopes = []string{"openid", "profile", "email"}
+
+// loadOIDC reads and validates the EDITION_OIDC_* variables. publicURL fills
+// in the redirect URL when EDITION_OIDC_REDIRECT_URL is unset.
+func loadOIDC(publicURL string) (OIDCConfig, error) {
+	cfg := OIDCConfig{
+		Issuer:        strings.TrimRight(os.Getenv("EDITION_OIDC_ISSUER"), "/"),
+		ClientID:      os.Getenv("EDITION_OIDC_CLIENT_ID"),
+		ClientSecret:  os.Getenv("EDITION_OIDC_CLIENT_SECRET"),
+		RedirectURL:   os.Getenv("EDITION_OIDC_REDIRECT_URL"),
+		Scopes:        stringListEnv("EDITION_OIDC_SCOPES"),
+		UsernameClaim: stringEnv("EDITION_OIDC_USERNAME_CLAIM", defaultOIDCUsernameClaim),
+		AllowedUsers:  stringListEnv("EDITION_OIDC_ALLOWED_USERS"),
+		ProviderName:  stringEnv("EDITION_OIDC_PROVIDER_NAME", defaultOIDCProviderName),
+	}
+	var err error
+	if cfg.Only, err = boolEnv("EDITION_OIDC_ONLY", false); err != nil {
+		return OIDCConfig{}, err
+	}
+	if !cfg.Enabled() {
+		if cfg.Only {
+			return OIDCConfig{}, fmt.Errorf("EDITION_OIDC_ONLY requires EDITION_OIDC_ISSUER")
+		}
+		return OIDCConfig{}, nil
+	}
+	if cfg.ClientID == "" {
+		return OIDCConfig{}, fmt.Errorf("EDITION_OIDC_CLIENT_ID is required when EDITION_OIDC_ISSUER is set")
+	}
+	if len(cfg.AllowedUsers) == 0 {
+		return OIDCConfig{}, fmt.Errorf("EDITION_OIDC_ALLOWED_USERS is required when EDITION_OIDC_ISSUER is set")
+	}
+	if cfg.RedirectURL == "" {
+		if publicURL == "" {
+			return OIDCConfig{}, fmt.Errorf("EDITION_OIDC_REDIRECT_URL or EDITION_PUBLIC_URL is required when EDITION_OIDC_ISSUER is set")
+		}
+		cfg.RedirectURL = publicURL + oidcCallbackPath
+	}
+	if len(cfg.Scopes) == 0 {
+		cfg.Scopes = append([]string(nil), defaultOIDCScopes...)
+	}
+	return cfg, nil
+}
 
 // Load reads the configuration from the environment.
 func Load() (Config, error) {
@@ -93,6 +160,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.EmbedBackfill, err = boolEnv("EDITION_EMBED_BACKFILL", true); err != nil {
+		return Config{}, err
+	}
+	if cfg.OIDC, err = loadOIDC(cfg.PublicURL); err != nil {
 		return Config{}, err
 	}
 

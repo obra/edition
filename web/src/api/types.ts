@@ -221,10 +221,13 @@ export interface AuthStatus {
   auth_enabled: boolean
   authenticated: boolean
   setup_required?: boolean
-  auth_method?: 'password' | 'passkey' | ''
+  auth_method?: 'password' | 'passkey' | 'oidc' | ''
   username?: string
   passkey_count?: number
   passkeys_enabled?: boolean
+  oidc_enabled?: boolean
+  oidc_only?: boolean
+  oidc_provider_name?: string
 }
 
 export interface PasskeyRecord {

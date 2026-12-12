@@ -313,7 +313,21 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (*App, error) {
 		WithSecureCookies(strings.HasPrefix(strings.ToLower(cfg.PublicURL), "https://")).
 		WithPasskeysEnabled(func(r *http.Request) bool {
 			return passkeyService.PasskeysEnabledForOrigin(api.RequestOrigin(r))
-		})
+		}).
+		WithOIDC(cfg.OIDC.Enabled(), cfg.OIDC.Only, cfg.OIDC.ProviderName)
+
+	var oidcLogin *api.OIDCLogin
+	if cfg.OIDC.Enabled() {
+		oidcLogin = api.NewOIDCLogin(api.OIDCSettings{
+			Issuer:        cfg.OIDC.Issuer,
+			ClientID:      cfg.OIDC.ClientID,
+			ClientSecret:  cfg.OIDC.ClientSecret,
+			RedirectURL:   cfg.OIDC.RedirectURL,
+			Scopes:        cfg.OIDC.Scopes,
+			UsernameClaim: cfg.OIDC.UsernameClaim,
+			AllowedUsers:  cfg.OIDC.AllowedUsers,
+		}, auth, authService, loginLimiter, nil)
+	}
 
 	spaFS, err := web.DistFS()
 	if err != nil {
@@ -343,6 +357,7 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (*App, error) {
 		Saved:                savedService,
 		Tokens:               tokenService,
 		Social:               socialService,
+		OIDC:                 oidcLogin,
 		SPAFS:                spaFS,
 	})
 

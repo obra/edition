@@ -67,6 +67,9 @@ type AuthStatusResponse struct {
 	Username        string `json:"username,omitempty"`
 	PasskeyCount    int    `json:"passkey_count"`
 	PasskeysEnabled bool   `json:"passkeys_enabled"`
+	OIDCEnabled     bool   `json:"oidc_enabled"`
+	OIDCOnly        bool   `json:"oidc_only"`
+	OIDCProvider    string `json:"oidc_provider_name,omitempty"`
 }
 
 // AuthManager enforces Edition's optional authentication. When no auth store
@@ -83,6 +86,9 @@ type AuthManager struct {
 	passkeys      func(*http.Request) bool
 	loginLimiter  *RateLimiter
 	forceSecure   bool
+	oidcEnabled   bool
+	oidcOnly      bool
+	oidcProvider  string
 }
 
 // TokenVerifier checks a plaintext Bearer token against stored credentials.
@@ -139,7 +145,9 @@ func (a *AuthManager) mode(ctx context.Context) (authMode, error) {
 	if users > 0 {
 		return authMode{dbUserMode: true}, nil
 	}
-	return authMode{setupRequired: a.password == "" && a.passwordHash == ""}, nil
+	// With OIDC configured, the first allowed OIDC sign-in creates the owner,
+	// so first-run password onboarding is skipped.
+	return authMode{setupRequired: a.password == "" && a.passwordHash == "" && !a.oidcEnabled}, nil
 }
 
 // Enabled reports whether authentication is enforced.
@@ -207,6 +215,31 @@ func (a *AuthManager) WithLoginRateLimiter(limiter *RateLimiter) *AuthManager {
 func (a *AuthManager) WithSecureCookies(force bool) *AuthManager {
 	a.forceSecure = force
 	return a
+}
+
+// WithOIDC records that OIDC sign-in is configured. When only is true,
+// password and passkey sign-in are refused.
+func (a *AuthManager) WithOIDC(enabled, only bool, providerName string) *AuthManager {
+	a.oidcEnabled = enabled
+	a.oidcOnly = enabled && only
+	a.oidcProvider = providerName
+	return a
+}
+
+// OIDCOnly reports whether OIDC is the only accepted browser sign-in.
+func (a *AuthManager) OIDCOnly() bool { return a.oidcOnly }
+
+// withOIDCStatus adds the OIDC sign-in options to a status body.
+func (a *AuthManager) withOIDCStatus(status AuthStatusResponse) AuthStatusResponse {
+	if a.oidcEnabled && a.Enabled() {
+		status.OIDCEnabled = true
+		status.OIDCOnly = a.oidcOnly
+		status.OIDCProvider = a.oidcProvider
+		if a.oidcOnly {
+			status.PasskeysEnabled = false
+		}
+	}
+	return status
 }
 
 // Authenticated reports whether the request carries a valid Bearer token or
@@ -413,7 +446,7 @@ func (a *AuthManager) LoggedOutStatus(r *http.Request) (AuthStatusResponse, erro
 			status.PasskeyCount = count
 		}
 	}
-	return status, nil
+	return a.withOIDCStatus(status), nil
 }
 
 // status builds the full auth status body for a request.
@@ -457,6 +490,10 @@ func (a *AuthManager) LoginHandler() http.HandlerFunc {
 			WriteJSON(w, http.StatusOK, AuthStatusResponse{Authenticated: true})
 			return
 		}
+		if a.oidcOnly {
+			WriteError(w, http.StatusForbidden, "password sign-in is disabled")
+			return
+		}
 		mode, err := a.mode(r.Context())
 		if err != nil {
 			WriteError(w, http.StatusInternalServerError, "internal server error")
@@ -480,7 +517,9 @@ func (a *AuthManager) LoginHandler() http.HandlerFunc {
 			WriteError(w, http.StatusBadRequest, "invalid request")
 			return
 		}
-		if mode.setupRequired {
+		// No user and no configured password: nothing can match. This is the
+		// OIDC bootstrap state, where the first OIDC sign-in creates the owner.
+		if mode.setupRequired || (!mode.dbUserMode && a.password == "" && a.passwordHash == "") {
 			WriteError(w, http.StatusConflict, "setup required")
 			return
 		}
@@ -509,7 +548,7 @@ func (a *AuthManager) LoginHandler() http.HandlerFunc {
 		a.IssueSessionCookie(w, r, claims)
 		status.Authenticated = true
 		status.AuthMethod = "password"
-		WriteJSON(w, http.StatusOK, status)
+		WriteJSON(w, http.StatusOK, a.withOIDCStatus(status))
 	}
 }
 

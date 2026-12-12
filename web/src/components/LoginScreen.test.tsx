@@ -166,3 +166,36 @@ describe('LoginScreen', () => {
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled()
   })
 })
+
+describe('LoginScreen OIDC', () => {
+  const oidcAuth: AuthStatus = {
+    auth_enabled: true,
+    authenticated: false,
+    oidc_enabled: true,
+    oidc_provider_name: 'Kanidm',
+    passkeys_enabled: true,
+    passkey_count: 1,
+  }
+
+  it('offers the provider link alongside password and passkey sign-in', () => {
+    render(<LoginScreen auth={oidcAuth} onLogin={vi.fn(async () => true)} onPasskeyLogin={vi.fn(async () => {})} />)
+
+    const link = screen.getByRole('link', { name: 'Sign in with Kanidm' })
+    expect(link).toHaveAttribute('href', '/api/auth/oidc/login')
+    expect(screen.getByLabelText('Password')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign in with Passkey' })).toBeInTheDocument()
+  })
+
+  it('shows only the provider link when OIDC is the only sign-in', () => {
+    render(<LoginScreen auth={{ ...oidcAuth, oidc_only: true }} onLogin={vi.fn(async () => true)} onPasskeyLogin={vi.fn(async () => {})} />)
+
+    expect(screen.getByRole('link', { name: 'Sign in with Kanidm' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Password')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Sign in with Passkey' })).toBeNull()
+  })
+
+  it('falls back to a generic label without a provider name', () => {
+    render(<LoginScreen auth={{ ...oidcAuth, oidc_provider_name: undefined }} onLogin={vi.fn(async () => true)} />)
+    expect(screen.getByRole('link', { name: 'Sign in with SSO' })).toBeInTheDocument()
+  })
+})

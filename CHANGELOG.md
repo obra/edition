@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Edition are documented here. **Settings -> Releases** renders these release notes directly from this file, including offline.
 
+## 2026-12-16: Sign in with SSO
+
+### Added
+- **Sign in with SSO (OpenID Connect):** Set `EDITION_OIDC_ISSUER`, a client ID and secret, and `EDITION_OIDC_ALLOWED_USERS` to sign in through an identity provider such as Kanidm, Authentik, or Keycloak, using the authorization code flow with PKCE. The first allowed sign-in on a fresh install creates the owner account, and `EDITION_OIDC_ONLY=true` turns off password and passkey sign-in.
+
 ## 2026-12-10: Social Links Mark-All-Read
 
 ### Fixed

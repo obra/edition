@@ -37,6 +37,7 @@ type RouterDeps struct {
 	Saved                *service.SavedService
 	Tokens               *service.TokenService
 	Social               *service.SocialService
+	OIDC                 *OIDCLogin
 	SPAFS                fs.FS
 }
 
@@ -105,6 +106,10 @@ func NewRouter(deps RouterDeps) http.Handler {
 	mux.HandleFunc("POST /api/auth/passkey/login/finish", h.finishPasskeyLogin)
 	mux.HandleFunc("POST /api/auth/device/start", h.deviceAuthStart)
 	mux.HandleFunc("POST /api/auth/device/token", h.deviceAuthToken)
+	if deps.OIDC != nil {
+		mux.HandleFunc("GET /api/auth/oidc/login", deps.OIDC.LoginHandler())
+		mux.HandleFunc("GET /api/auth/oidc/callback", deps.OIDC.CallbackHandler())
+	}
 
 	// Protected routes. RequireAuth wraps each handler rather than the whole
 	// mux so public paths keep working and protocol adapters can mount on

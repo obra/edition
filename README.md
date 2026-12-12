@@ -110,6 +110,14 @@ See [`.env.example`](.env.example) for the complete list. Key environment variab
 | `EDITION_AUTH_DISABLED` | `false` | Disable login explicitly (local development or tests only) |
 | `EDITION_PUBLIC_URL` | *(empty)* | Canonical external HTTPS origin for WebAuthn passkeys and device login URIs |
 | `EDITION_RP_ID` / `EDITION_RP_ORIGINS` | *(derived from `EDITION_PUBLIC_URL`)* | Optional WebAuthn Relying Party overrides |
+| `EDITION_OIDC_ISSUER` | *(empty)* | OpenID Connect issuer URL; setting it enables **Sign in with SSO** (authorization code + PKCE) |
+| `EDITION_OIDC_CLIENT_ID` / `EDITION_OIDC_CLIENT_SECRET` | *(empty)* | OIDC client credentials; the ID is required with an issuer, the secret is optional for public clients |
+| `EDITION_OIDC_REDIRECT_URL` | `$EDITION_PUBLIC_URL/api/auth/oidc/callback` | Callback registered with the provider |
+| `EDITION_OIDC_ALLOWED_USERS` | *(required with an issuer)* | Comma-separated claim values allowed to sign in, matched case-insensitively |
+| `EDITION_OIDC_USERNAME_CLAIM` | `preferred_username` | ID token (or UserInfo) claim matched against the allowlist |
+| `EDITION_OIDC_SCOPES` | `openid,profile,email` | Comma-separated scopes to request |
+| `EDITION_OIDC_PROVIDER_NAME` | `SSO` | Label on the login button (`Sign in with <name>`) |
+| `EDITION_OIDC_ONLY` | `false` | Refuse password and passkey sign-in so OIDC is the only browser login (API tokens still work) |
 | `EDITION_PASSWORD` / `EDITION_PASSWORD_HASH` | *(empty)* | Optional env-only password override (skipped when using first-run DB onboarding) |
 | `EDITION_SESSION_SECRET` | *(auto-generated and stored in SQLite)* | Secret for signing session cookies |
 | `EDITION_API_TOKEN` | *(empty)* | Optional static Bearer API token (in addition to tokens created in Settings) |

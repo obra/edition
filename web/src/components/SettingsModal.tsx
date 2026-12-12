@@ -873,7 +873,9 @@ export function SettingsModal({
       ? 'Signed in with passkey'
       : auth?.auth_method === 'password'
         ? 'Signed in with password'
-        : 'Signed in'
+        : auth?.auth_method === 'oidc'
+          ? `Signed in with ${auth?.oidc_provider_name || 'SSO'}`
+          : 'Signed in'
   const origin = typeof window !== 'undefined' ? window.location.origin : ''
   const bookmarklet = `javascript:void(window.open('${origin}/?share=1&url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title),'edition_save','width=520,height=640'))`
 
