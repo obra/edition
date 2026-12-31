@@ -548,12 +548,10 @@ type editionPartialFailLLM struct {
 	blurb     string
 }
 
-func (f *editionPartialFailLLM) GenerateJSON(_ context.Context, _ string, instructions string, input string, out any) error {
-	if strings.Contains(instructions, "Front Page blurb") {
-		if target, ok := out.(*editionBlurbOutput); ok {
-			target.SummaryMD = f.blurb
-			return nil
-		}
+func (f *editionPartialFailLLM) GenerateJSON(_ context.Context, _ string, _ string, input string, out any) error {
+	if target, ok := out.(*editionBlurbOutput); ok {
+		target.SummaryMD = f.blurb
+		return nil
 	}
 	if strings.Contains(input, "Topic: "+f.failTopic) {
 		return errors.New("simulated upstream timeout")

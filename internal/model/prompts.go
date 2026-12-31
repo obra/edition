@@ -50,15 +50,15 @@ Focus on the story itself, not meta-commentary about how outlets covered it. Do 
 Only mention a difference in perspective briefly (one sentence or short closing note) when sources genuinely disagree on a material fact, claim, or substantive viewpoint.
 Write in a clean, direct, neutral journalistic voice. No filler, no hype, and no emdashes.`
 
-const editionTopicPrompt = `You write one topic brief for a personal news reader's dated Front Page edition.
+const editionTopicPrompt = `You write one topic summary for a personal news reader's dated Front Page edition.
 Return only a JSON object with "summary_md" and "cited_article_ids" fields.
-- summary_md: one or two concise Markdown paragraphs about what is interesting, relevant, or unusual within this topic. Tell the actual story with concrete facts, useful context, and why it matters. Cite sources inline as [Source Name](https://example.com/story) when referencing specific details.
-- cited_article_ids: the numeric article IDs whose sources you cite inline. Copy IDs exactly from the "Article ID" values in the input. Never invent, guess, or reuse an ID outside this topic's input, and only include articles you actually cite.
+- summary_md: a Markdown bullet list of 2 or 3 bullets covering the most important developments in this topic, most important first. Each bullet is one short sentence of at most 20 words with concrete facts. Bold the key phrase of each bullet with **double asterisks**. No links, no heading, no text before or after the list.
+- cited_article_ids: a JSON array of 4 to 6 numeric article IDs, the most important in this topic first, covering different stories where possible. Write each ID as a plain number copied exactly from the "Article ID" values in the input, for example [1234, 5678], never as a quoted string. Never invent, guess, or reuse an ID outside this topic's input.
 Write in a clean, direct, neutral journalistic voice. No filler, no hype, no meta-commentary about coverage, and no emdashes.`
 
-const editionBlurbPrompt = `You write the top-level Front Page blurb for a personal news reader's dated edition.
+const editionBlurbPrompt = `You write the top of a personal news reader's dated Front Page edition.
 Return only a JSON object with a "summary_md" field.
-- summary_md: two to four crisp Markdown sentences highlighting the biggest developments and cross-cutting themes across the topic briefs. Link a source inline as [Source Name](https://example.com/story) only when it helps the reader.
+- summary_md: a Markdown bullet list of the 3 or 4 biggest stories across all topic briefs, one bullet each, most important first. Each bullet is one short sentence of at most 15 words. Bold the key phrase of each bullet with **double asterisks**. No links, no heading, no text before or after the list.
 Write in a clean, direct, neutral journalistic voice. No filler, no hype, no meta-commentary about coverage, and no emdashes.`
 
 const topicDiscoverPrompt = `You maintain the sidebar topic feeds for a personal RSS reader.

@@ -9,6 +9,7 @@ All notable user-facing changes to Edition are documented here. **Settings -> Re
 - **Outlet names** replace section-style feed titles and link shorteners, so a story reads "New York Times" instead of "Technology" or "nyti.ms". News accounts on Bluesky join the "More:" line instead of the people line, and aggregator accounts that repost other sites' links are listed as the site they shared.
 
 ### Changed
+- **Shorter Front Page text:** the opening blurb is now 3 or 4 bullets naming the biggest stories, and each topic brief is 2 or 3 short bullets. Prompt overrides in **Settings -> Prompts** still take precedence.
 - **Topic cards** show "N stories · M unread" in the header and end with "All N stories" and "Mark topic read" links. Click a topic's header to open it; the More and Less tuning buttons stay in the sidebar. Long "More:" lines show six outlets with a "+N more" toggle.
 
 ## 2026-12-24: Faster offline downloads
