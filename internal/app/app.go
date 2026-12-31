@@ -269,6 +269,7 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (*App, error) {
 		DeciderModel: cfg.DeciderModel,
 	})
 	stream := service.NewStreamService(d).WithEditions(editionService).WithSocial(socialService)
+	editionService.WithStories(stream)
 	searchService := service.NewSearchService(d, coverageEmbedder, cfg.EmbedModel, stream)
 	mutations := service.NewMutationService(d, ranker)
 	retentionService := service.NewRetentionService(d)

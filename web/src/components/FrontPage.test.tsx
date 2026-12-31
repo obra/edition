@@ -197,7 +197,7 @@ describe('FrontPage', () => {
     )
   })
 
-  it('opens a topic from the card header and from Open topic', () => {
+  it('opens a topic from the header and from All N stories', () => {
     const props = baseProps()
     render(<FrontPage {...props} />)
 
@@ -206,9 +206,10 @@ describe('FrontPage', () => {
     expect(props.onSelectTopic).toHaveBeenCalledWith(1)
 
     fireEvent.click(
-      within(cards[1]).getByRole('button', { name: 'Open topic' }),
+      within(cards[1]).getByRole('button', { name: /All 3 stories/ }),
     )
     expect(props.onSelectTopic).toHaveBeenLastCalledWith(2)
+    expect(props.onSelectTopic).toHaveBeenCalledTimes(2)
   })
 
   it('refreshes the edition and shows generating status while generating', () => {
@@ -286,7 +287,7 @@ describe('FrontPage', () => {
     expect(props.onSelectTopic).toHaveBeenCalledWith(2)
   })
 
-  it('marks a topic read and tunes topic relevance from the card footer', () => {
+  it('marks a topic read from the footer and no longer shows More/Less', () => {
     const props = baseProps()
     render(<FrontPage {...props} />)
 
@@ -295,19 +296,60 @@ describe('FrontPage', () => {
       within(aiCard).getByRole('button', { name: 'Mark topic read' }),
     )
     expect(props.onMarkTopicRead).toHaveBeenCalledWith(1)
-
-    fireEvent.click(
-      within(aiCard).getByRole('button', { name: 'More like AI' }),
-    )
-    expect(props.onTopicFeedback).toHaveBeenCalledWith(1, 1)
-    fireEvent.click(
-      within(aiCard).getByRole('button', { name: 'Less like AI' }),
-    )
-    expect(props.onTopicFeedback).toHaveBeenLastCalledWith(1, -1)
+    expect(
+      within(aiCard).queryByRole('button', { name: /More like/ }),
+    ).toBeNull()
+    expect(
+      within(aiCard).queryByRole('button', { name: /Less like/ }),
+    ).toBeNull()
+    expect(
+      within(aiCard).queryByRole('button', { name: 'Open topic' }),
+    ).toBeNull()
 
     const climateCard = screen.getAllByTestId('front-page-topic-card')[1]
     expect(
       within(climateCard).queryByRole('button', { name: 'Mark topic read' }),
     ).not.toBeInTheDocument()
+  })
+
+  it('renders story lines under the bullets', () => {
+    const story = {
+      kind: 'cluster' as const,
+      id: 7,
+      headline: 'A big AI story',
+      url: 'https://example.com/ai-story',
+      source: 'The Verge',
+      more_sources: [],
+      bluesky: [],
+    }
+    const edition = makeEdition({
+      topic_briefs: [
+        makeBrief({
+          summary_html: '<ul><li>First bullet</li><li>Second bullet</li></ul>',
+          stories: [story, { ...story, id: 8, headline: 'Another AI story' }],
+        }),
+      ],
+    })
+    render(<FrontPage {...baseProps()} edition={edition} />)
+
+    const card = screen.getByTestId('front-page-topic-card')
+    expect(within(card).getByText('First bullet')).toBeInTheDocument()
+    expect(within(card).getAllByTestId('front-page-story')).toHaveLength(2)
+    expect(within(card).getByText('3 stories')).toBeInTheDocument()
+  })
+
+  it('renders a brief without a stories field', () => {
+    const brief = makeBrief({ summary_html: '<p>Old paragraph brief.</p>' })
+    delete (brief as Partial<EditionTopicBrief>).stories
+    render(
+      <FrontPage
+        {...baseProps()}
+        edition={makeEdition({ topic_briefs: [brief] })}
+      />,
+    )
+
+    const card = screen.getByTestId('front-page-topic-card')
+    expect(within(card).getByText('Old paragraph brief.')).toBeInTheDocument()
+    expect(within(card).queryByTestId('front-page-story')).toBeNull()
   })
 })

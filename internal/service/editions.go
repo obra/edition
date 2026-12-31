@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/obra/edition/internal/db"
@@ -24,6 +25,19 @@ type EditionService struct {
 	db        *db.DB
 	queue     model.JobEnqueuer
 	aiEnabled bool
+	stories   FrontPageStoryLoader
+}
+
+// FrontPageStoryLoader builds Front Page story lines from a brief's cited
+// article IDs. StreamService implements it.
+type FrontPageStoryLoader interface {
+	FrontPageStoriesForBriefs(ctx context.Context, briefs [][]int64) ([][]model.FrontPageStory, error)
+}
+
+// WithStories makes loaded editions carry story lines on every topic brief.
+func (s *EditionService) WithStories(loader FrontPageStoryLoader) *EditionService {
+	s.stories = loader
+	return s
 }
 
 // NewEditionService returns an EditionService. queue may be nil when background
@@ -248,6 +262,25 @@ func (s *EditionService) loadEditionBriefs(ctx context.Context, edition *model.E
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate edition %d topic briefs: %w", edition.ID, err)
+	}
+	cited := make([][]int64, len(briefs))
+	for i := range briefs {
+		briefs[i].Stories = make([]model.FrontPageStory, 0)
+		cited[i] = briefs[i].CitedArticleIDs
+	}
+	if s.stories != nil && len(briefs) > 0 {
+		stories, err := s.stories.FrontPageStoriesForBriefs(ctx, cited)
+		switch {
+		case err != nil:
+			// A story-line failure must never blank the Front Page.
+			slog.Warn("front page stories", "edition", edition.ID, "err", err)
+		case len(stories) != len(briefs):
+			slog.Warn("front page stories", "edition", edition.ID, "err", "result count mismatch")
+		default:
+			for i := range briefs {
+				briefs[i].Stories = stories[i]
+			}
+		}
 	}
 	edition.TopicBriefs = briefs
 	return nil
