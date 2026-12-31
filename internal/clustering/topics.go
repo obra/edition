@@ -100,13 +100,6 @@ type topicRawCluster struct {
 	MinArticleID int64
 }
 
-// topicExistingTopic is an active topic shown to the discovery LLM.
-type topicExistingTopic struct {
-	Slug        string
-	Name        string
-	Description string
-}
-
 // topicClusterPayload is the JSON shape for one raw cluster in the LLM input.
 type topicClusterPayload struct {
 	Index      int      `json:"index"`
@@ -120,6 +113,7 @@ type topicExistingPayload struct {
 	Slug        string `json:"slug"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Source      string `json:"source"`
 }
 
 // topicDiscoveryInput is the full JSON body passed to the discovery LLM.
@@ -246,7 +240,7 @@ func (m *TopicManager) DiscoverTopics(ctx context.Context, lookbackDays int) err
 
 	input := topicDiscoveryInput{
 		Clusters:       make([]topicClusterPayload, len(survivors)),
-		ExistingTopics: make([]topicExistingPayload, len(existing)),
+		ExistingTopics: existing,
 	}
 	for i := range survivors {
 		input.Clusters[i] = topicClusterPayload{
@@ -254,13 +248,6 @@ func (m *TopicManager) DiscoverTopics(ctx context.Context, lookbackDays int) err
 			Size:       len(survivors[i].ArticleIDs),
 			ArticleIDs: survivors[i].ArticleIDs,
 			Titles:     survivors[i].Titles,
-		}
-	}
-	for i := range existing {
-		input.ExistingTopics[i] = topicExistingPayload{
-			Slug:        existing[i].Slug,
-			Name:        existing[i].Name,
-			Description: existing[i].Description,
 		}
 	}
 	inputJSON, err := json.Marshal(input)
@@ -338,18 +325,18 @@ func (m *TopicManager) topicLoadRecentArticles(ctx context.Context, modelName st
 	return articles, nil
 }
 
-func (m *TopicManager) topicLoadActiveTopics(ctx context.Context) ([]topicExistingTopic, error) {
+func (m *TopicManager) topicLoadActiveTopics(ctx context.Context) ([]topicExistingPayload, error) {
 	rows, err := m.db.Query(ctx,
-		`SELECT slug, name, description FROM topics WHERE status = 'active' AND source = 'auto' ORDER BY slug`)
+		`SELECT slug, name, description, source FROM topics WHERE status = 'active' ORDER BY slug`)
 	if err != nil {
 		return nil, fmt.Errorf("load active topics: %w", err)
 	}
 	defer rows.Close()
 
-	var topics []topicExistingTopic
+	topics := make([]topicExistingPayload, 0)
 	for rows.Next() {
-		var topic topicExistingTopic
-		if err := rows.Scan(&topic.Slug, &topic.Name, &topic.Description); err != nil {
+		var topic topicExistingPayload
+		if err := rows.Scan(&topic.Slug, &topic.Name, &topic.Description, &topic.Source); err != nil {
 			return nil, fmt.Errorf("scan active topic: %w", err)
 		}
 		topics = append(topics, topic)

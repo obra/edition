@@ -2,6 +2,11 @@
 
 All notable user-facing changes to Edition are documented here. **Settings -> Releases** renders these release notes directly from this file, including offline.
 
+## 2026-12-31: Fewer duplicate topics
+
+### Fixed
+- **Automatic topic discovery** now checks your custom topics before suggesting new ones, reducing duplicate themes in the sidebar.
+
 ## 2026-12-24: Faster offline downloads
 
 ### Added
