@@ -689,6 +689,8 @@ func TestCustomTopicProtectedFromDiscoveryEvaluatedWithPromptAndBackfilled(t *te
 		RETURNING id`, customPrompt, customPrompt).Scan(&customID); err != nil {
 		t.Fatalf("seed custom topic: %v", err)
 	}
+	topicSeedTopic(t, pool, "markets", "Markets", "Markets and trading", "active")
+	topicSeedTopic(t, pool, "old", "Old", "Past events", "archived")
 
 	// DiscoverTopics tries to archive and overwrite 'keyboards', which must be ignored
 	// because source = 'manual'.
@@ -709,6 +711,21 @@ func TestCustomTopicProtectedFromDiscoveryEvaluatedWithPromptAndBackfilled(t *te
 	})
 	if err := mgr.DiscoverTopics(ctx, 30); err != nil {
 		t.Fatalf("DiscoverTopics: %v", err)
+	}
+
+	// Discovery needs the scope of custom topics to avoid suggesting duplicates.
+	var input struct {
+		ExistingTopics []map[string]string `json:"existing_topics"`
+	}
+	if err := json.Unmarshal([]byte(llm.lastInput), &input); err != nil {
+		t.Fatalf("decode discovery input: %v", err)
+	}
+	wantTopics := []map[string]string{
+		{"slug": "keyboards", "name": "Keyboards", "description": customPrompt, "source": "manual"},
+		{"slug": "markets", "name": "Markets", "description": "Markets and trading", "source": "auto"},
+	}
+	if !reflect.DeepEqual(input.ExistingTopics, wantTopics) {
+		t.Fatalf("existing_topics = %#v, want %#v", input.ExistingTopics, wantTopics)
 	}
 
 	var name, status, source, prompt string

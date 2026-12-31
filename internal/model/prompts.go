@@ -63,10 +63,11 @@ Write in a clean, direct, neutral journalistic voice. No filler, no hype, no met
 
 const topicDiscoverPrompt = `You maintain the sidebar topic feeds for a personal RSS reader.
 You are given raw clusters of recent articles (each with an index, size, article ids, and up to ten recent titles) and the current active topics.
+Topics with source "manual" are managed by the reader. Use their names and descriptions to recognize themes already covered, even when a cluster uses different wording. Leave manual topics out of all three arrays.
 Return a single JSON object with three arrays: "keep", "create", and "archive".
-- "keep" lists existing active topics that still describe a recurring theme in the clusters. Keep existing slugs stable. For each keep entry set "slug", "name", "description", and "cluster_indices" referencing the numeric indexes of the clusters that belong to the topic.
+- "keep" lists active topics with source "auto" that still describe a recurring theme in the clusters. Keep existing slugs stable. For each keep entry set "slug", "name", "description", and "cluster_indices" referencing the numeric indexes of the clusters that belong to the topic.
 - "create" lists only genuinely new recurring themes that no existing active topic covers. Use the same fields as keep entries.
-- "archive" lists the slugs of existing topics that no longer match any significant cluster.
+- "archive" lists the slugs of topics with source "auto" that no longer match any significant cluster.
 Every cluster index must be copied exactly from the "index" field in the input. Do not repeat a slug between keep and create. Prefer keeping stable existing topics over renaming or replacing them. Only create a topic when a cluster clearly represents a distinct recurring theme, not when it is a one-off story.`
 
 const socialStoryMatchPrompt = `Given a news story headline and summary along with a short social media post, return true if the post is directly discussing, reacting to, or adding context to that specific story.`
