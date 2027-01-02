@@ -10,12 +10,11 @@ import type {
 import { formatAge } from '../lib/format'
 import { sanitizeHtml } from '../lib/sanitizeHtml'
 import { safeExternalUrl } from '../lib/url'
+import { FrontPageStoryList } from './FrontPageStoryList'
 import {
   IconChevron,
   IconNewspaper,
   IconRefresh,
-  IconThumbDown,
-  IconThumbUp,
 } from './Icons'
 
 export interface FrontPageProps {
@@ -32,6 +31,7 @@ export interface FrontPageProps {
   onRefreshEdition: () => void
   onSelectEdition: (id: number | null) => void
   onMarkTopicRead: (topicId: number) => void
+  /** Unused since the local Front Page redesign (topic feedback lives in the sidebar); kept so App.tsx is unchanged. */
   onTopicFeedback: (topicId: number, value: -1 | 0 | 1) => void
 }
 
@@ -116,41 +116,37 @@ function bySidebarOrder(a: SidebarTopic, b: SidebarTopic): number {
 const primaryButtonClass =
   'inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-cobalt/25 bg-cobalt-soft px-4 text-[14px] font-medium text-cobalt transition-colors duration-150 hover:bg-cobalt-soft/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt sm:min-h-[32px] sm:px-3.5 sm:text-[13px]'
 
-const quietButtonClass =
-  'inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-border bg-canvas px-4 text-[14px] font-medium text-muted transition-colors duration-150 hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt sm:min-h-[32px] sm:px-3.5 sm:text-[13px]'
-
-const tuneButtonClass =
-  'inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-full px-3 text-[13px] font-medium text-muted transition-colors duration-150 hover:bg-surface-hover hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt sm:min-h-[32px] sm:min-w-0 sm:px-2'
+const footerLinkClass =
+  'inline-flex min-h-[44px] items-center gap-1 font-medium text-cobalt hover:underline disabled:cursor-default disabled:no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt sm:min-h-[28px]'
 
 function TopicBriefCard({
   brief,
   unread,
   onSelectTopic,
   onMarkTopicRead,
-  onTopicFeedback,
 }: {
   brief: EditionTopicBrief
   unread: number
   onSelectTopic: (topicId: number) => void
   onMarkTopicRead: (topicId: number) => void
-  onTopicFeedback: (topicId: number, value: -1 | 0 | 1) => void
 }): JSX.Element {
   const topicId = brief.topic_id
   const openTopic = (): void => {
     if (topicId != null) onSelectTopic(topicId)
   }
   const summaryHtml = brief.summary_html.trim()
+  const storyLabel = `${brief.story_count} ${brief.story_count === 1 ? 'story' : 'stories'}`
   return (
     <article
       data-testid="front-page-topic-card"
       data-topic-id={topicId ?? undefined}
-      className="border-b border-border py-6"
+      className="pb-2 pt-7"
     >
       <button
         type="button"
         onClick={openTopic}
         disabled={topicId == null}
-        className="flex min-h-[44px] w-full min-w-0 items-center gap-2.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt disabled:cursor-default"
+        className="flex min-h-[44px] w-full min-w-0 items-center gap-2 border-b border-border pb-1.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cobalt disabled:cursor-default sm:min-h-[32px]"
       >
         {brief.topic_source === 'manual' ? (
           <span
@@ -159,76 +155,49 @@ function TopicBriefCard({
             className="h-1.5 w-1.5 shrink-0 rounded-full bg-cobalt"
           />
         ) : null}
-        <span className="min-w-0 flex-1 font-serif text-[21px] font-medium leading-[1.25] tracking-[-0.015em] text-ink">
+        <span className="min-w-0 flex-1 truncate text-[11px] font-bold uppercase tracking-[0.09em] text-cobalt">
           {brief.topic_name}
         </span>
-        <span className="shrink-0 rounded-full bg-surface px-2 py-0.5 text-[12px] font-medium tabular-nums text-muted">
-          {unreadLabel(unread)}
+        <span className="shrink-0 text-[12px] font-semibold tabular-nums text-subtle">
+          <span>{storyLabel}</span>
+          <span aria-hidden="true"> · </span>
+          <span>{unreadLabel(unread)}</span>
         </span>
-        <IconChevron className="h-3.5 w-3.5 shrink-0 text-subtle" />
       </button>
 
       {summaryHtml ? (
         <div
-          className="edition-prose mt-3 max-w-none text-[15px] leading-[1.68]"
+          className="edition-prose mt-3 max-w-none text-[15px] leading-[1.55]"
           dangerouslySetInnerHTML={{
             __html: sanitizeEditionHtml(summaryHtml),
           }}
         />
       ) : null}
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      <FrontPageStoryList stories={brief.stories ?? []} />
+
+      <div className="mt-2 flex flex-wrap items-center gap-x-2 text-[13px]">
         <button
           type="button"
           onClick={openTopic}
           disabled={topicId == null}
-          className={primaryButtonClass}
+          className={footerLinkClass}
         >
-          <span>Open topic</span>
-          <span aria-hidden="true">→</span>
+          All {storyLabel} <span aria-hidden="true">→</span>
         </button>
         {topicId != null && unread > 0 ? (
-          <button
-            type="button"
-            onClick={() => onMarkTopicRead(topicId)}
-            className={quietButtonClass}
-          >
-            Mark topic read
-          </button>
-        ) : null}
-        {topicId != null ? (
-          <div className="ml-auto flex items-center gap-1">
+          <>
+            <span aria-hidden="true" className="text-subtle">
+              ·
+            </span>
             <button
               type="button"
-              aria-label={`More like ${brief.topic_name}`}
-              title={`More like ${brief.topic_name}`}
-              aria-pressed={brief.feedback_value === 1}
-              onClick={() =>
-                onTopicFeedback(topicId, brief.feedback_value === 1 ? 0 : 1)
-              }
-              className={`${tuneButtonClass} ${
-                brief.feedback_value === 1 ? 'bg-cobalt-soft text-cobalt' : ''
-              }`}
+              onClick={() => onMarkTopicRead(topicId)}
+              className={`${footerLinkClass} text-muted`}
             >
-              <IconThumbUp />
-              <span>More</span>
+              Mark topic read
             </button>
-            <button
-              type="button"
-              aria-label={`Less like ${brief.topic_name}`}
-              title={`Less like ${brief.topic_name}`}
-              aria-pressed={brief.feedback_value === -1}
-              onClick={() =>
-                onTopicFeedback(topicId, brief.feedback_value === -1 ? 0 : -1)
-              }
-              className={`${tuneButtonClass} ${
-                brief.feedback_value === -1 ? 'bg-crimson-soft text-crimson' : ''
-              }`}
-            >
-              <IconThumbDown />
-              <span>Less</span>
-            </button>
-          </div>
+          </>
         ) : null}
       </div>
     </article>
@@ -349,7 +318,6 @@ export function FrontPage({
   onRefreshEdition,
   onSelectEdition,
   onMarkTopicRead,
-  onTopicFeedback,
 }: FrontPageProps): JSX.Element {
   const [mutedOpen, setMutedOpen] = useState(false)
 
@@ -493,7 +461,6 @@ export function FrontPage({
                   unread={liveUnread(brief, sidebar)}
                   onSelectTopic={onSelectTopic}
                   onMarkTopicRead={onMarkTopicRead}
-                  onTopicFeedback={onTopicFeedback}
                 />
               ))}
             </div>

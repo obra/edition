@@ -209,6 +209,34 @@ type EditionTopicBrief struct {
 	IsDimmed        bool      `json:"is_dimmed"`
 	FeedbackValue   int16     `json:"feedback_value"`
 	CreatedAt       time.Time `json:"created_at"`
+	// Stories are the Techmeme-style story lines shown under the brief on the Front Page.
+	Stories []FrontPageStory `json:"stories"`
+}
+
+// FrontPageSource is one outlet named on a Front Page story's "More:" line.
+type FrontPageSource struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+// FrontPageVoice is one person named on a Front Page story's "Bluesky:" line.
+type FrontPageVoice struct {
+	Handle string `json:"handle"`
+	URL    string `json:"url"`
+}
+
+// FrontPageStory is one Techmeme-style story line under a Front Page topic.
+// Summary and ImageURL are set only on a topic's lead (first) story.
+type FrontPageStory struct {
+	Kind        string            `json:"kind"`
+	ID          int64             `json:"id"`
+	Headline    string            `json:"headline"`
+	URL         string            `json:"url"`
+	Source      string            `json:"source"`
+	Summary     string            `json:"summary,omitempty"`
+	ImageURL    string            `json:"image_url,omitempty"`
+	MoreSources []FrontPageSource `json:"more_sources"`
+	Bluesky     []FrontPageVoice  `json:"bluesky"`
 }
 
 // EditionSummary is a dated Edition header without its topic briefs.

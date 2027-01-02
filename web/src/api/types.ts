@@ -149,6 +149,29 @@ export interface SidebarData {
   categories: Category[]
 }
 
+// Techmeme-style Front Page story lines.
+export interface FrontPageSource {
+  name: string
+  url: string
+}
+
+export interface FrontPageVoice {
+  handle: string
+  url: string
+}
+
+export interface FrontPageStory {
+  kind: 'cluster' | 'article'
+  id: number
+  headline: string
+  url: string
+  source: string
+  summary?: string
+  image_url?: string
+  more_sources: FrontPageSource[]
+  bluesky: FrontPageVoice[]
+}
+
 export interface EditionTopicBrief {
   id: number
   edition_id: number
@@ -165,6 +188,8 @@ export interface EditionTopicBrief {
   is_dimmed: boolean
   feedback_value: -1 | 0 | 1
   created_at: string
+  /** Absent on editions cached before the Front Page redesign. */
+  stories?: FrontPageStory[]
 }
 
 export interface EditionSummary {
